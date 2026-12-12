@@ -499,13 +499,16 @@ int service_delete_instance(uid_t uid, int64_t job_id, const char *host,
         return MBD_OK;
     }
 
-    int rc = signal_running_job(job, &sig);
-    if (rc != MBD_OK) {
-        job->flags = old_flags;
-        LL_ERRX("cannot kill job=%ld service=%s", job->job_id, inst->svc->name);
-        return rc;
-    }
+    /* Running or suspended: no mercy, like bkill -s 9. mbd finishes
+     * the job now, sbd connected or not, see kill_running_job().
+     * No BATCH_JOB_FINISH will finish the instance, a late one is a
+     * duplicate. Finish it here.
+     */
+    kill_running_job(job, &sig);
+    service_instance_finish(inst);
 
+    LL_INFO("SVC_FINISH running deleted by uid=%u service=%s job=%ld",
+            uid, inst->svc->name, job->job_id);
     return MBD_OK;
 }
 

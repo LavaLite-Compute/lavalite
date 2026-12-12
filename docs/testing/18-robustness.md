@@ -398,14 +398,17 @@ Automated: `t_kill9_disconnected`.
 #### Expected Result
 
 - The job is `UNKNOWN`, then `EXIT` at once on `bkill -s kill`.
-- The kill does not reach `sbd`: the process runs to its end.
-- When `sbd` returns, its finish is acknowledged as a duplicate and
-  `sbd` frees the job.
+- The kill does not reach `sbd`: the process keeps running while
+  `sbd` is down.
+- When `sbd` registers again the job is not in the run list from
+  `mbd`. The `sbd` log shows
+  `job=N pid=P not running in mbd, killing it` and the process is
+  gone.
+- Its finish is acknowledged as a duplicate and `sbd` frees the job.
 
 #### Pass Criteria
 
-Documented behaviour: on an unreachable host the process may outlive
-the kill.
+The process outlives the kill only while `sbd` is unreachable.
 
 ### TEST-254: bkill -s kill 0
 

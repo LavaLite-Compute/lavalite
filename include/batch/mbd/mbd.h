@@ -420,6 +420,7 @@ void job_replay_deps(struct job_data *, const char *);
 int job_parse_tokens(struct job_data *, const char *, int);
 int signal_pending_job(struct job_data *, const struct wire_job_sig *);
 int signal_running_job(struct job_data *, const struct wire_job_sig *);
+int kill_running_job(struct job_data *, struct wire_job_sig *);
 int job_time_expired(const struct job_data *, time_t);
 void job_expire_pending(struct job_data *);
 void jobs_run_limit_check(void);

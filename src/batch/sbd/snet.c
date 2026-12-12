@@ -302,11 +302,8 @@ void sbd_register_ack(XDR *xdrs)
         return;
     }
 
-    if (reg_ack.num_jobs == 0) {
+    if (reg_ack.num_jobs == 0)
         LL_INFO("no jobs registered on this host");
-        free(reg_ack.jobs);
-        return;
-    }
 
     for (int i = 0; i < reg_ack.num_jobs; i++) {
         struct wire_sbd_job *wj = &reg_ack.jobs[i];
@@ -342,6 +339,36 @@ void sbd_register_ack(XDR *xdrs)
                 job->pid, job->pid_acked);
         job->pid_acked = 0;
         job->reply_last_send = 0;
+    }
+
+    /* The list from mbd is every job running on this host. A job sbd
+     * holds that is not in it and not finished is gone on the mbd side:
+     * killed by bkill -s 9 or bservices -d while this sbd was
+     * disconnected. Kill it now, its finish follows as usual and mbd
+     * acks it, see mbd_job_finish().
+     */
+    struct ll_list_entry *e;
+    for (e = sbd_job_list.head; e; e = e->next) {
+        struct sbd_job *job = (struct sbd_job *) e;
+
+        if (job->end_time > 0)
+            continue;
+
+        int listed = 0;
+        for (int i = 0; i < reg_ack.num_jobs; i++) {
+            if (reg_ack.jobs[i].job_id == job->job_id) {
+                listed = 1;
+                break;
+            }
+        }
+        if (listed)
+            continue;
+
+        LL_ERRX("job=%ld pid=%d not running in mbd, killing it",
+                job->job_id, (int) job->pid);
+        int cc = job_signal(job, SIGKILL);
+        if (cc != 0)
+            LL_ERRX("job=%ld kill failed: %s", job->job_id, strerror(cc));
     }
 
     free(reg_ack.jobs);

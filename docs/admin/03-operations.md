@@ -229,6 +229,25 @@ systemctl status lavalite-sbd
 Restarting `sbd` forces a new registration and resynchronizes
 the jobs.
 
+### Killing Jobs on a Disconnected Host
+
+`bkill -s 9` and `bservices -d` work whether the host is
+connected or not. `mbd` finishes the job at once: it shows as
+`EXIT` in `bjobs`, and its slots are released.
+
+If the host is disconnected, the processes cannot be signaled
+and keep running on the host. When its `sbd` registers again,
+`mbd` sends the list of the jobs running on that host. A job
+`sbd` still runs that is not in the list is gone on the `mbd`
+side, and `sbd` kills it. The `sbd` log shows:
+
+```
+job=N pid=P not running in mbd, killing it
+```
+
+If the host never comes back, nothing more is needed: the jobs
+are already finished in `mbd`.
+
 ## Cluster Health Checks
 
 ### Verify Daemon Status

@@ -596,12 +596,59 @@ Then thaw `sbd` (`kill -CONT`).
 
 `bservices` and `bjobs` agree on the state.
 
+---
+
+## TEST-222: Delete while sbd is down
+
+### Setup
+
+A running instance `<N>`. Root on its execution host.
+
+### Commands
+
+On the execution host:
+
+```sh
+systemctl stop lavalite-sbd
+```
+
+The service keeps running, the unit stops only `sbd`. Wait until
+`bjobs <N>` shows `UNKNOWN`, then:
+
+```sh
+bservices -d <N>
+bservices -a
+bjobs -a <N>
+```
+
+On the execution host:
+
+```sh
+systemctl start lavalite-sbd
+```
+
+### Expected Result
+
+- `bservices -d` succeeds at once, no `Resource temporarily
+  unavailable`.
+- Instance `FINISH`, job `EXIT`, before `sbd` is back.
+- After the start the `sbd` log shows
+  `job=N pid=P not running in mbd, killing it`, and the service
+  process is gone.
+- No `svc<N>` netns and no `svc<N>` nft table left.
+
+### Pass Criteria
+
+The delete does not wait for `sbd`, and the instance is gone from
+the host once `sbd` returns.
+
 ## Completion Criteria
 
 The `bservices` test set passes when:
 
 - Services are listed, started and reachable.
-- Instances can be deleted by job ID, endpoint, also while pending.
+- Instances can be deleted by job ID, endpoint, also while pending,
+  and while their `sbd` is down.
 - `bkill` refuses service jobs.
 - A crashed instance restarts under the same job ID and token,
   unless `RESTART = never`.

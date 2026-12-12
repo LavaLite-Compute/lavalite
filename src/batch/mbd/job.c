@@ -1847,10 +1847,15 @@ static int resume_pending_job(struct job_data *job,
  * The job keeps end_time and run_hosts on the finished list: a pid
  * reply, a reject or a finish crossing the kill on the wire meets a
  * finished job and is acked or dropped, see mbd_new_job_reply() and
- * mbd_job_finish(). The run limit and bservices -d send SIGKILL
- * through signal_running_job() and wait for sbd, they never get here.
+ * mbd_job_finish(). bservices -d gets here too, see
+ * service_delete_instance(). The run limit sends SIGKILL through
+ * signal_running_job() and waits for sbd, it never gets here.
+ *
+ * A job killed while its sbd is disconnected is no longer in the run
+ * list mbd sends when sbd registers again: sbd kills it then, see
+ * sbd_register_ack().
  */
-static int kill_running_job(struct job_data *job, struct wire_job_sig *req)
+int kill_running_job(struct job_data *job, struct wire_job_sig *req)
 {
     struct mbd_queue *q = job->queue;
     struct ll_list *from = &run_jobs_list;

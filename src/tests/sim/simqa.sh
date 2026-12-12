@@ -341,15 +341,21 @@ t_kill9_disp()
 t_kill9_disconnected()
 {
     local T=kill9_disconnected
-    local j=$(submit --machines worker1 sleep 30)
+    local j=$(submit --machines worker1 sleep 9341)
     wait_state $j RUN 15 || { fail $T "no RUN"; return; }
     sbd_crash worker1
     wait_state $j UNKNOWN 15 || { fail $T "no UNKNOWN"; sbd_start worker1; return; }
     as_user bkill -s 9 $j >/dev/null
     [ "$(jstate $j)" = EXIT ] || { fail $T "not EXIT"; sbd_start worker1; return; }
+    # the kill never reached sbd: the process lives while sbd is down
+    alive 9341 || { fail $T "process gone before sbd is back"; sbd_start worker1; return; }
     sbd_start worker1
     wait_host worker1 ok 60 || { fail $T "worker1 not back"; return; }
-    # documented: the kill never reached sbd, the job ends on its own
+    # not in the run list from mbd: sbd kills it at registration
+    wait_log "job=$j pid=[0-9]+ not running in mbd, killing it" 15 worker1 ||
+        { fail $T "sbd did not kill"; return; }
+    sleep 3
+    alive 9341 && { fail $T "process alive"; return; }
     wait_log "job=$j finish duplicate" 60 || { fail $T "finish not acked"; return; }
     wait_log "job=$j finish_acked and freed" 15 worker1 || { fail $T "sbd did not free"; return; }
     pass $T
