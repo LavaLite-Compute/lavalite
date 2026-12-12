@@ -232,85 +232,86 @@ def main():
     next_stop = t0 + args.stop_every
     next_core = t0 + args.core_every
 
-    while time.monotonic() < t_end:
-        now = time.monotonic()
+    try:
+        while time.monotonic() < t_end:
+            now = time.monotonic()
 
-        # bring back what is due first
-        for (host, pid), t in list(frozen.items()):
-            if now >= t:
-                on(host, ["kill", "-CONT", pid])
-                log(f"thaw sbd pid={pid} host={host}")
-                del frozen[(host, pid)]
-        for (host, kind), t in list(stopped.items()):
-            if now >= t:
-                on(host, ["systemctl", "start", UNIT[kind]])
-                log(f"start {kind} host={host}")
-                del stopped[(host, kind)]
+            # bring back what is due first
+            for (host, pid), t in list(frozen.items()):
+                if now >= t:
+                    on(host, ["kill", "-CONT", pid])
+                    log(f"thaw sbd pid={pid} host={host}")
+                    del frozen[(host, pid)]
+            for (host, kind), t in list(stopped.items()):
+                if now >= t:
+                    on(host, ["systemctl", "start", UNIT[kind]])
+                    log(f"start {kind} host={host}")
+                    del stopped[(host, kind)]
 
-        busy = {h for h, _ in frozen} | {h for h, _ in stopped}
+            busy = {h for h, _ in frozen} | {h for h, _ in stopped}
 
-        if args.kill_every > 0 and now >= next_kill:
-            kind = random.choice(kinds)
-            host = random.choice(hosts[kind])
-            p = pids(host, kind)
-            if host in busy or not p:
-                log(f"skip kill {kind} host={host}")
-            elif kind == "sbd":
-                pid = random.choice(p)
-                cp = on(host, ["kill", "-KILL", pid])
-                log(f"kill sbd pid={pid} host={host} rc={cp.returncode}")
-                nkill += 1
-            else:
-                cp = on(host, ["pkill", "-KILL", "-f", pattern(kind)])
-                log(f"kill {kind} host={host} rc={cp.returncode}")
-                nkill += 1
-                if kind == "mbd" and host == mbd_host:
-                    nkill_mbd += 1
-            next_kill += args.kill_every
+            if args.kill_every > 0 and now >= next_kill:
+                kind = random.choice(kinds)
+                host = random.choice(hosts[kind])
+                p = pids(host, kind)
+                if host in busy or not p:
+                    log(f"skip kill {kind} host={host}")
+                elif kind == "sbd":
+                    pid = random.choice(p)
+                    cp = on(host, ["kill", "-KILL", pid])
+                    log(f"kill sbd pid={pid} host={host} rc={cp.returncode}")
+                    nkill += 1
+                else:
+                    cp = on(host, ["pkill", "-KILL", "-f", pattern(kind)])
+                    log(f"kill {kind} host={host} rc={cp.returncode}")
+                    nkill += 1
+                    if kind == "mbd" and host == mbd_host:
+                        nkill_mbd += 1
+                next_kill += args.kill_every
 
-        if (args.freeze_every > 0 and "sbd" in kinds
-                and now >= next_freeze):
-            host = random.choice(hosts["sbd"])
-            p = pids(host, "sbd")
-            if host in busy or not p:
-                log(f"skip freeze sbd host={host}")
-            else:
-                pid = random.choice(p)
-                secs = random.randint(5, max(5, args.freeze_secs))
-                on(host, ["kill", "-STOP", pid])
-                frozen[(host, pid)] = now + secs
-                log(f"freeze sbd pid={pid} host={host} for {secs}s")
-                nfreeze += 1
-            next_freeze += args.freeze_every
+            if (args.freeze_every > 0 and "sbd" in kinds
+                    and now >= next_freeze):
+                host = random.choice(hosts["sbd"])
+                p = pids(host, "sbd")
+                if host in busy or not p:
+                    log(f"skip freeze sbd host={host}")
+                else:
+                    pid = random.choice(p)
+                    secs = random.randint(5, max(5, args.freeze_secs))
+                    on(host, ["kill", "-STOP", pid])
+                    frozen[(host, pid)] = now + secs
+                    log(f"freeze sbd pid={pid} host={host} for {secs}s")
+                    nfreeze += 1
+                next_freeze += args.freeze_every
 
-        if args.stop_every > 0 and now >= next_stop:
-            kind = random.choice(kinds)
-            host = random.choice(hosts[kind])
-            if host in busy:
-                log(f"skip stop {kind} host={host}")
-            else:
-                secs = random.randint(5, max(5, args.stop_secs))
-                on(host, ["systemctl", "stop", UNIT[kind]])
-                stopped[(host, kind)] = now + secs
-                log(f"stop {kind} host={host} for {secs}s")
-                nstop += 1
-            next_stop += args.stop_every
+            if args.stop_every > 0 and now >= next_stop:
+                kind = random.choice(kinds)
+                host = random.choice(hosts[kind])
+                if host in busy:
+                    log(f"skip stop {kind} host={host}")
+                else:
+                    secs = random.randint(5, max(5, args.stop_secs))
+                    on(host, ["systemctl", "stop", UNIT[kind]])
+                    stopped[(host, kind)] = now + secs
+                    log(f"stop {kind} host={host} for {secs}s")
+                    nstop += 1
+                next_stop += args.stop_every
 
-        if args.core_every > 0 and now >= next_core:
-            for core in new_cores(all_hosts, state_dir, since, seen):
-                log(f"FAIL core {core}")
-                ncores += 1
-            next_core += args.core_every
+            if args.core_every > 0 and now >= next_core:
+                for core in new_cores(all_hosts, state_dir, since, seen):
+                    log(f"FAIL core {core}")
+                    ncores += 1
+                next_core += args.core_every
 
-        time.sleep(0.2)
-
-    # leave nothing frozen or stopped
-    for host, pid in frozen:
-        on(host, ["kill", "-CONT", pid])
-        log(f"thaw sbd pid={pid} host={host}")
-    for host, kind in stopped:
-        on(host, ["systemctl", "start", UNIT[kind]])
-        log(f"start {kind} host={host}")
+            time.sleep(0.2)
+    finally:
+        # leave nothing frozen or stopped
+        for host, pid in frozen:
+            on(host, ["kill", "-CONT", pid])
+            log(f"thaw sbd pid={pid} host={host}")
+        for host, kind in stopped:
+            on(host, ["systemctl", "start", UNIT[kind]])
+            log(f"start {kind} host={host}")
 
     ok = True
     deadline = time.monotonic() + args.settle
