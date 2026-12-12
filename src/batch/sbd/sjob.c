@@ -583,6 +583,7 @@ void reset_except_fd(int except_fd)
 
 static int spawn_job(struct sbd_job *job)
 {
+    LL_DEBUG("enter job=%ld", job->job_id);
     pid_t pid = fork();
     if (pid < 0) {
         LL_ERR("fork failed for job=%ld", job->job_id);
@@ -699,6 +700,8 @@ void sbd_job_new(XDR *xdrs)
         sbd_chan_shutdown(sbd_mbd_chan);
         return;
     }
+
+    LL_DEBUG("enter job=%ld", ws.job_id);
 
     /* duplicate NEW_JOB: echo our current view back */
     struct sbd_job *job = sbd_job_find(ws.job_id);
@@ -952,6 +955,8 @@ void sbd_job_new_reply_ack(XDR *xdrs)
         return;
     }
 
+    LL_DEBUG("enter job=%ld", ack.job_id);
+
     struct sbd_job *job = sbd_job_lookup(ack.job_id);
     if (job == NULL) {
         LL_ERR("new_job_ack for unknown job=%ld", ack.job_id);
@@ -1052,6 +1057,8 @@ void sbd_job_finish_ack(XDR *xdrs)
         LL_ERR("xdr_wire_job_ack decode failed");
         return;
     }
+
+    LL_DEBUG("enter job=%ld", ack.job_id);
 
     if (ack.ack_op != BATCH_JOB_FINISH) {
         LL_ERR("finish ack mismatch: ack_op=%d job=%ld", ack.ack_op,
@@ -1169,7 +1176,7 @@ int sbd_job_signal(XDR *xdrs)
         return -1;
     }
 
-    LL_DEBUG("job=%ld signal=%d", sig.job_id, sig.sig);
+    LL_DEBUG("enter job=%ld signal=%d", sig.job_id, sig.sig);
 
     int status = MBD_OK;
     struct sbd_job *job = sbd_job_lookup(sig.job_id);

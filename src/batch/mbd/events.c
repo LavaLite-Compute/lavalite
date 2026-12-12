@@ -1546,6 +1546,7 @@ void job_id_seq_write(void)
 
 static void manifest_rebuild(void)
 {
+    LL_DEBUG("enter");
     char archived[PATH_MAX + LL_BUFSIZ_32];
     /*
      * Sequence number is derived by manifest_seq_scan() at startup from

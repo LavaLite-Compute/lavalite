@@ -346,6 +346,7 @@ int cgroup_job_kill(struct sbd_job *job)
  */
 int cgroup_job_signal(struct sbd_job *job, int sig)
 {
+    LL_DEBUG("enter job=%ld sig=%d", job->job_id, sig);
     if (sig == SIGSTOP)
         return cgroup_job_freeze(job);
     if (sig == SIGCONT)

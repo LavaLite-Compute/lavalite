@@ -575,6 +575,8 @@ int queue_admin(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
         return enqueue_header(chan_id, BATCH_QUEUE_ADMIN_ACK, EPROTO);
     }
 
+    LL_DEBUG("enter queue=%s uid=%u", req.name, hdr->uid);
+
     if (!is_manager(hdr->uid)) {
         LL_ERR("queue_admin: uid=%u not a manager", hdr->uid);
         return enqueue_header(chan_id, BATCH_QUEUE_ADMIN_ACK, EPERM);
@@ -605,6 +607,8 @@ int host_admin(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
         LL_ERR("host_admin: xdr decode failed chan_id=%d", chan_id);
         return enqueue_header(chan_id, BATCH_HOST_ADMIN_ACK, EPROTO);
     }
+
+    LL_DEBUG("enter host=%s uid=%u", req.name, hdr->uid);
 
     if (!is_manager(hdr->uid)) {
         LL_ERR("host_admin: uid=%u not a manager", hdr->uid);
@@ -638,6 +642,8 @@ int service_start(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
         LL_ERR("service_start: xdr decode failed chan_id=%d", chan_id);
         return enqueue_header(chan_id, BATCH_SERVICE_START_ACK, EPROTO);
     }
+
+    LL_DEBUG("enter service=%s uid=%u", req.name, hdr->uid);
 
     int err = service_start_instance(hdr, chan_id, &req);
     if (err != 0) {

@@ -443,6 +443,7 @@ static int job_write_usage(const struct job_data *job,
 // Undo the optimistic dispatch to sbd. Running jobs got back to pending.
 static void mbd_job_reject_dispatch(struct job_data *job)
 {
+    LL_DEBUG("enter job=%ld", job->job_id);
     assert(job->state == JOB_RUNNING);
     assert(job->list_id == JOB_LIST_RUN);
 
@@ -515,6 +516,7 @@ static void mbd_job_reject_dispatch(struct job_data *job)
 
 void reset_host_resources(struct job_data *job)
 {
+    LL_DEBUG("enter job=%ld", job->job_id);
     for (int i = 0; i < job->run_nhosts; i++) {
         struct mbd_host *h = job->run_hosts[i];
 
@@ -773,6 +775,8 @@ void job_register(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
         chan_shutdown(chan_id);
         return;
     }
+
+    LL_DEBUG("enter uid=%u", hdr->uid);
 
     struct wire_job_script script;
     memset(&script, 0, sizeof(script));
@@ -1175,6 +1179,8 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
         return;
     }
 
+    LL_DEBUG("enter job=%ld", r.job_id);
+
     struct job_data *job = job_find(r.job_id);
     if (job == NULL) {
         LL_ERR("job=%ld not found from=%s - admin intervention required",
@@ -1295,6 +1301,8 @@ void mbd_job_finish(struct mbd_host *n, XDR *xdrs)
                chan_addr_str(n->sbd_chan));
         return;
     }
+
+    LL_DEBUG("enter job=%ld", f.job_id);
 
     struct job_data *job = job_find(f.job_id);
     if (job == NULL) {
@@ -1463,6 +1471,8 @@ void mbd_job_signal_reply(struct mbd_host *n, XDR *xdrs,
                chan_addr_str(n->sbd_chan));
         return;
     }
+
+    LL_DEBUG("enter job=%ld sig=%d", sig.job_id, sig.sig);
 
     struct job_data *job = job_find(sig.job_id);
     if (job == NULL) {
@@ -1688,6 +1698,8 @@ int job_move(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
         return -1;
     }
 
+    LL_DEBUG("enter job=%ld", wm.job_id);
+
     struct job_data *job = job_find(wm.job_id);
     if (job == NULL) {
         LL_ERRX("job=%ld not found", wm.job_id);
@@ -1857,6 +1869,7 @@ static int resume_pending_job(struct job_data *job,
  */
 int kill_running_job(struct job_data *job, struct wire_job_sig *req)
 {
+    LL_DEBUG("enter job=%ld", job->job_id);
     struct mbd_queue *q = job->queue;
     struct ll_list *from = &run_jobs_list;
     if (job->list_id == JOB_LIST_ORPHAN)
@@ -1908,6 +1921,7 @@ int kill_running_job(struct job_data *job, struct wire_job_sig *req)
 static int signal_one_job(uint32_t uid, struct job_data *job,
                           struct wire_job_sig *req)
 {
+    LL_DEBUG("enter job=%ld sig=%d", job->job_id, req->sig);
     if (job->uid != uid && !is_manager(uid)) {
         LL_ERR("job=%ld uid=%d not owned by signaling uid=%d", job->job_id,
                job->uid, uid);
@@ -2079,7 +2093,7 @@ int jobs_signal(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
     // save the uid coming from the header rather then the protocol
     req.uid = hdr->uid;
 
-    LL_DEBUG("job=%ld array_index=%d by uid=%u sig=%d chan_id=%d",
+    LL_DEBUG("enter job=%ld array_index=%d by uid=%u sig=%d chan_id=%d",
              req.job_id, req.array_index, req.uid, req.sig, chan_id);
 
     if (req.job_id == 0) {
@@ -2174,6 +2188,7 @@ int signal_running_job(struct job_data *job, const struct wire_job_sig *ws)
 
 int signal_pending_job(struct job_data *job, const struct wire_job_sig *ws)
 {
+    LL_DEBUG("enter job=%ld sig=%d", job->job_id, ws->sig);
     switch (ws->sig) {
     case SIGTERM:
     case SIGINT:
@@ -2322,6 +2337,8 @@ int job_priority(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
         LL_ERRX("xdr_wire_job_priority failed");
         return -1;
     }
+
+    LL_DEBUG("enter job=%ld", wp.job_id);
 
     struct job_data *job = job_find(wp.job_id);
     if (job == NULL) {

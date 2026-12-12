@@ -76,6 +76,8 @@ int mbd_sbd_register(XDR *xdrs, int32_t chan_id)
     memcpy(hostname, reg.hostname, sizeof(hostname));
     hostname[sizeof(hostname) - 1] = 0;
 
+    LL_DEBUG("enter host=%s", hostname);
+
     /* done with wire data */
     xdr_free((xdrproc_t) xdr_wire_sbd_register, &reg);
 
@@ -390,6 +392,7 @@ static void build_gpu_assigned_str(struct mbd_gpu *g, int num_gpus, char *buf,
 
 int mbd_dispatch_job(struct job_data *job)
 {
+    LL_DEBUG("enter job=%ld", job->job_id);
     struct mbd_host *h = job->run_hosts[0];
 
     assert(h->sbd_chan > 0);
@@ -504,6 +507,8 @@ void mbd_job_missing(struct mbd_host *n, XDR *xdrs)
                chan_addr_str(n->sbd_chan));
         return;
     }
+
+    LL_DEBUG("enter job=%ld", s.job_id);
 
     struct job_data *job = job_find(s.job_id);
     if (job == NULL) {

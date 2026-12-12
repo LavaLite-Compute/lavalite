@@ -154,6 +154,7 @@ static struct service_instance *svc_find_running_endpoint(const char *host,
 int service_start_instance(const struct protocol_header *hdr, int chan_id,
                            const struct wire_svc_start *ws)
 {
+    LL_DEBUG("enter service=%s uid=%u", ws->name, hdr->uid);
     struct service_data *svc = svc_find_by_name(ws->name);
     if (svc == NULL) {
         LL_ERRX("service=%s asked by uid=%u not found", ws->name, hdr->uid);
@@ -515,6 +516,7 @@ int service_delete_instance(uid_t uid, int64_t job_id, const char *host,
 int service_instance_finish(struct service_instance *inst)
 {
     assert(inst != NULL);
+    LL_DEBUG("enter job=%ld", inst->job_id);
 
     struct job_data *job = job_find(inst->job_id);
     assert(job != NULL);

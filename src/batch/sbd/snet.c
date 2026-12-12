@@ -302,6 +302,8 @@ void sbd_register_ack(XDR *xdrs)
         return;
     }
 
+    LL_DEBUG("enter jobs=%d", reg_ack.num_jobs);
+
     if (reg_ack.num_jobs == 0)
         LL_INFO("no jobs registered on this host");
 
