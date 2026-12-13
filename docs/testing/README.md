@@ -53,7 +53,7 @@ LavaLite commands, daemons, persistent state, and event replay logic.
 - `22-job-lifetime.md`
   A job lives until the last process in its cgroup exits: leftover
   and `setsid` processes, signals after the script exited, `sbd`
-  restart.
+  restart, job cgroups `sbd` lost.
 
 ### Configuration
 

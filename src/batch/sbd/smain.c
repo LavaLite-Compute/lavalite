@@ -151,14 +151,22 @@ static int sbd_init(void)
         return -1;
     }
 
-    if (cgroup_init() < 0)
+    int cgroup_ok = 1;
+    if (cgroup_init() < 0) {
         LL_WARNING("cgroup init failed, resource enforcement disabled");
+        cgroup_ok = 0;
+    }
 
     // Reconstruct jobs seen before last shutdown.
     if (sbd_job_state_load_all() < 0) {
         LL_ERR("failed to load persistent job state");
         return -1;
     }
+
+    // The job is its cgroup: a job cgroup with no job record is a job
+    // sbd lost. Log it and leave it.
+    if (cgroup_ok)
+        cgroup_scan_lost();
 
     // Green light we can start to operate
 

@@ -14,6 +14,8 @@ Verify the job lifecycle rule:
 - Every signal, from `bkill` or from `--terminate`, reaches every
   process in the job cgroup, also one that left the process group
   with `setsid`, also after the script exited.
+- At startup `sbd` logs every job cgroup it has no record of, with
+  its pids, and leaves it as it is.
 
 ## Prerequisites
 
@@ -72,6 +74,8 @@ chmod 755 $HOME/lt/*.sh
 `t_linger` TEST-330, `t_setsid_signals` TEST-331..333,
 `t_setsid_kill9` TEST-334, `t_terminate_setsid` TEST-335,
 `t_linger_sbd_restart` TEST-336, `t_no_children` TEST-337.
+
+TEST-338 and TEST-339 are manual.
 
 ```sh
 sudo SIMQA_ONLY="t_linger t_setsid_signals t_setsid_kill9 \
@@ -335,6 +339,103 @@ bjobs -a <jobid1> <jobid2>
 
 A job whose processes all end with the script finishes at once.
 
+---
+
+## TEST-338: Job with no job record, lost job cgroup (manual)
+
+A job runs, `sbd` loses its record. Its cgroup is the evidence. The
+real cause is `sbd` killed between fork and state write; removing the
+state file gives the same picture without racing for it.
+
+### Commands
+
+```sh
+bsub --machines <host> sleep 300
+```
+
+On the execution host, as root, once the job is `RUN`:
+
+```sh
+systemctl stop lavalite-sbd
+rm $LL_STATE_DIR/sbd/<host>/state/<jobid>/state
+```
+
+`KillMode=process`: the job keeps running. Start `sbd` under `gdb`
+to watch the scan:
+
+```sh
+LL_CONF_DIR=<conf dir> gdb --args <prefix>/sbin/sbd
+(gdb) break cgroup_scan_lost
+(gdb) run
+(gdb) continue
+```
+
+Or simply `systemctl start lavalite-sbd`. Then:
+
+```sh
+cat /sys/fs/cgroup/lavalite/job_<jobid>/cgroup.events
+cat /sys/fs/cgroup/lavalite/job_<jobid>/cgroup.procs
+grep 'job=<jobid>' <sbd log>
+grep 'cgroup scan' <sbd log>
+```
+
+### Expected Result
+
+- The `sbd` log shows:
+  - `job=<jobid> cgroup .../job_<jobid> has no job record,
+    populated=1, left as is`
+  - one `job=<jobid> lost cgroup pid=<pid>` line per process, the
+    `sleep` among them
+  - `cgroup scan base=... lost=1`
+- The cgroup and its processes are still there, `populated 1`.
+- `sbd` kills nothing and removes nothing.
+
+### Pass Criteria
+
+The lost job is in the `sbd` log with its pids and still running.
+
+### Note
+
+At registration `sbd` does not know the job and reports it missing,
+`mbd` puts it back to `PEND` and dispatches it again. If it lands on
+the same host, the new copy goes into the same `job_<jobid>` cgroup
+as the lost one. This is the known window of issue #15, the test
+makes it visible, it does not fix it.
+
+---
+
+## TEST-339: Empty job cgroup with no job record (manual)
+
+A job cgroup with nothing in it and no job record, as left by `sbd`
+killed after creating the cgroup, before the fork.
+
+### Commands
+
+On the execution host, as root:
+
+```sh
+systemctl stop lavalite-sbd
+mkdir /sys/fs/cgroup/lavalite/job_999999
+systemctl start lavalite-sbd
+grep 'job=999999' <sbd log>
+```
+
+Remove it afterwards:
+
+```sh
+rmdir /sys/fs/cgroup/lavalite/job_999999
+```
+
+### Expected Result
+
+- The `sbd` log shows `job=999999 cgroup .../job_999999 has no job
+  record, populated=0, left as is` and no `lost cgroup pid` line.
+- The empty cgroup is still there until removed by hand.
+
+### Pass Criteria
+
+The empty cgroup is logged and left.
+
 ## Completion Criteria
 
 The job lifetime test set passes when:
@@ -345,3 +446,4 @@ The job lifetime test set passes when:
 - stop, cont, term, kill and `--terminate` reach every process of the
   job after the script exited.
 - A job without leftover processes finishes as before.
+- A job cgroup with no job record is logged at `sbd` startup and left.

@@ -30,6 +30,7 @@
  * ncpus  == 0  -> no cpu.max written   (unlimited)
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -242,15 +243,15 @@ int cgroup_job_assign(struct sbd_job *job, pid_t pid)
  * Logged at debug only: on a host without cgroup this is every job
  * at every tick.
  */
-int cgroup_job_populated(struct sbd_job *job)
+static int cg_populated(int64_t job_id)
 {
     char path[CG_PATH_MAX];
     snprintf(path, sizeof(path), "%s/job_%ld/cgroup.events", cg_base,
-             job->job_id);
+             job_id);
 
     FILE *fp = fopen(path, "r");
     if (fp == NULL) {
-        LL_DEBUG("job=%ld cgroup fopen(%s) failed: %m", job->job_id, path);
+        LL_DEBUG("job=%ld cgroup fopen(%s) failed: %m", job_id, path);
         return -1;
     }
 
@@ -268,9 +269,81 @@ int cgroup_job_populated(struct sbd_job *job)
     fclose(fp);
 
     if (populated < 0)
-        LL_DEBUG("job=%ld no populated in %s", job->job_id, path);
+        LL_DEBUG("job=%ld no populated in %s", job_id, path);
 
     return populated;
+}
+
+int cgroup_job_populated(struct sbd_job *job)
+{
+    int populated = cg_populated(job->job_id);
+    return populated;
+}
+
+/*
+ * cg_log_lost - a job cgroup sbd has no record of: one line for the
+ * cgroup, one per pid in it. Nothing else is done, the cgroup and its
+ * processes are left as they are.
+ */
+static void cg_log_lost(int64_t job_id)
+{
+    int populated = cg_populated(job_id);
+    LL_ERRX("job=%ld cgroup %s/job_%ld has no job record, populated=%d, "
+            "left as is",
+            job_id, cg_base, job_id, populated);
+
+    char path[CG_PATH_MAX];
+    snprintf(path, sizeof(path), "%s/job_%ld/cgroup.procs", cg_base, job_id);
+
+    FILE *fp = fopen(path, "r");
+    if (fp == NULL) {
+        LL_ERR("job=%ld lost cgroup fopen(%s) failed: %m", job_id, path);
+        return;
+    }
+
+    int pid;
+    while (fscanf(fp, "%d", &pid) == 1)
+        LL_ERRX("job=%ld lost cgroup pid=%d", job_id, pid);
+
+    fclose(fp);
+}
+
+/*
+ * cgroup_scan_lost - at startup, after the job state is loaded. The
+ * job is its cgroup: a job_<id> cgroup with no job record is a job
+ * sbd lost, for example sbd killed between fork and state write, or
+ * between finish ack and cgroup removal. Log each one and leave it:
+ * it is the evidence.
+ */
+void cgroup_scan_lost(void)
+{
+    DIR *dir = opendir(cg_base);
+    if (dir == NULL) {
+        LL_ERR("cgroup opendir(%s) failed: %m", cg_base);
+        return;
+    }
+
+    int lost = 0;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (strncmp(de->d_name, "job_", 4) != 0)
+            continue;
+
+        char *end;
+        int64_t job_id = strtoll(de->d_name + 4, &end, 10);
+        if (*end != 0 || job_id <= 0)
+            continue;
+
+        struct sbd_job *job = sbd_job_lookup(job_id);
+        if (job != NULL)
+            continue;
+
+        cg_log_lost(job_id);
+        lost++;
+    }
+    closedir(dir);
+
+    LL_INFO("cgroup scan base=%s lost=%d", cg_base, lost);
 }
 
 void cgroup_job_destroy(struct sbd_job *job)
