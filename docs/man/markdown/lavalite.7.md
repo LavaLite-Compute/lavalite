@@ -16,6 +16,14 @@ LavaLite is a distributed batch job scheduler for Linux clusters. It
 dispatches jobs submitted by users to execution hosts, enforces resource
 limits, and tracks job history.
 
+A LavaLite job is a cgroup with an allocation of resources. **mbd**
+decides where the job runs; **sbd** creates its cgroup, starts the job
+script as the first process in it, signals every process in it, and
+reports its resource usage when it ends. The job lives until the last
+process in its cgroup exits, and its exit status is the exit status of
+the job script. A service instance is a job with a network namespace
+and an endpoint added.
+
 # ARCHITECTURE
 
 LavaLite consists of two daemons:

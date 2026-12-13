@@ -28,6 +28,51 @@ Jupyter or code-server, defined by the administrator in
 an ordinary job running in its own network namespace, reached through
 an endpoint on its execution host.
 
+## The Job
+
+A LavaLite job is a cgroup with an allocation of resources. `mbd`
+decides on which hosts the job runs and what it gets: CPUs, memory,
+storage and GPUs on each host, tokens from the cluster pools. `sbd`
+on the execution host creates the job's cgroup, starts the job script
+as the first process in it, signals the processes in it, reports their
+resource usage, and removes it once `mbd` has acknowledged the end of
+the job.
+
+The allocation is wider than what the cgroup enforces. The cgroup
+limits memory (`memory.max`) and CPU time (`cpu.max`, a quota, not
+pinning to cores). Storage, GPUs and tokens are accounted by `mbd` so
+that jobs do not overlap, but nothing on the host stops a job from
+using more. A GPU job is pointed at its GPUs with
+`CUDA_VISIBLE_DEVICES`, which is advisory.
+
+Batch jobs, array elements and service instances are all jobs in
+this sense. A service instance is a job with a network namespace and
+an endpoint added.
+
+A job lives until the last process in its cgroup exits, and `sbd`
+never kills job processes on its own. There is no automatic cleanup
+kill when the job script exits, and this lifecycle rule introduces no
+timeout of its own: a process the script left running keeps the job
+running. Job processes are signaled only on request, by `bkill` or by
+a limit the user or the queue set, and the signal reaches every
+process in the cgroup, also one that left the process group with
+`setsid`. The job exit status is the exit status of the job script.
+
+When the job ends, `sbd` reads its CPU time, peak memory and peak
+swap from the cgroup and reports them to `mbd`. `bhist -l` shows
+them. On kernels without `memory.peak`, the current value at the end
+of the job is reported instead.
+
+If `sbd` cannot place the job in its cgroup, the job still runs.
+`sbd` logs the error and falls back to the job's process group to
+signal it. This is a robustness fallback, not a mode of operation:
+without the cgroup, limits are not enforced, usage is not collected,
+and a process that left the process group is not reached.
+
+A job with more than one host holds resources on each of them, but
+its cgroup is on the first host only. See *Multi-Host Jobs* in the
+queues, hosts and jobs guide.
+
 ## Architecture
 
 LavaLite consists of two daemons, a client API, and command-line
@@ -64,18 +109,9 @@ Responsibilities:
 port, and `mbd` never initiates a connection to it.
 
 CPU and memory allocations are enforced using Linux cgroup v2 controls.
-`sbd` places each job into a dedicated cgroup and uses
-that cgroup for resource accounting, resource enforcement, and job
-control operations such as suspend, resume, and terminate.
-
-A job lives until the last process in its cgroup exits, and `sbd`
-never kills job processes on its own. There is no automatic cleanup
-kill when the job script exits, and this lifecycle rule introduces no
-timeout of its own: a process the script left running keeps the job
-running. Job processes are signaled only on request, by `bkill` or by
-a limit the user or the queue set, and the signal reaches every
-process in the cgroup, also one that left the process group with
-`setsid`. The job exit status is the exit status of the job script.
+`sbd` creates one cgroup per job and uses it for resource accounting,
+resource enforcement, and job control operations such as suspend,
+resume, and terminate. See *The Job* above.
 
 GPU allocation is scheduler-enforced and prevents conflicting placement,
 but does not currently provide operating-system-level device isolation.

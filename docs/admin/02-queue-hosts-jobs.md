@@ -189,11 +189,14 @@ A complete submission example is given under *Submitting Jobs* below.
 
 ### What Is a Job?
 
-A batch job is a command submitted with `bsub`. LavaLite gives it a
-unique job ID and records its queue, requested resources, and scheduling
-conditions. Submission does not mean immediate execution: a submitted
-job remains pending until it is eligible and `mbd` finds a suitable
-allocation.
+A job is a cgroup with an allocation of resources. The job script
+submitted with `bsub` is the first process in that cgroup; the job is
+everything that runs in it. See *The Job* in the overview.
+
+LavaLite gives each job a unique job ID and records its queue,
+requested resources, and scheduling conditions. Submission does not
+mean immediate execution: a submitted job remains pending until it is
+eligible and `mbd` finds a suitable allocation.
 
 The normal path is:
 
@@ -201,10 +204,12 @@ The normal path is:
 2. `mbd` places the job in a queue and evaluates its scheduling conditions.
 3. When resources are available, `mbd` allocates host resources and any
    requested tokens, then dispatches the job to `sbd`.
-4. `sbd` starts the job on the execution host, applies cgroup limits,
-   and reports its state to `mbd`.
-5. When the job ends, its allocation is released and its execution
-   history remains available through `bhist`.
+4. `sbd` creates the job's cgroup on the execution host, with its
+   limits, starts the job script in it, and reports its state to `mbd`.
+5. When the last process in the cgroup exits, `sbd` reports the
+   job's end and its resource usage, read from the cgroup, and removes
+   the cgroup once `mbd` has acknowledged the finish. The allocation is released and the execution history, usage
+   included, remains available through `bhist`.
 
 A queue is not an execution host: it defines where and under which
 policy jobs may run. Jobs are dispatched in first-come, first-served

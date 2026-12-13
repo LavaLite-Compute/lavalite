@@ -21,6 +21,8 @@ acknowledgment events.
 
 LavaLite schedules batch jobs and long-running services, such as Jupyter or code-server, on HPC clusters: serial and multi-host jobs, GPU workloads, scientific computing and AI/ML environments where scheduler correctness and operational visibility matter more than feature breadth. For a multi-host job LavaLite allocates the hosts and starts the job on the first one; starting processes on the others is up to the application or its launcher.
 
+A LavaLite job is a cgroup with an allocation of resources. `mbd` decides where the job runs; `sbd` creates its cgroup, starts the job script as the first process in it, signals every process in it, and reports its resource usage, read from the cgroup, when it ends. The job lives until the last process in its cgroup exits. Batch jobs, job arrays and services are all built on this one object: a service instance is a job with a network namespace and an endpoint added.
+
 The architecture favors:
 
 * Simple and inspectable control flow
