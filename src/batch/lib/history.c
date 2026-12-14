@@ -524,32 +524,107 @@ static void hist_apply_start(struct job_hist *jh, const struct event_rec *rec)
     ev->gpu_assigned = hist_strdup(e.gpu_assigned);
 }
 
-static void hist_apply_fork(struct job_hist *jh, const struct event_rec *rec)
+/* the same rank record read twice, from an archive and from the
+ * manifest compaction rewrote: two hosts can share the second */
+static int hist_rank_event_exists(struct job_hist_info *j, int32_t type,
+                                  time_t event_time, int32_t rank)
 {
-    struct log_job_fork e;
-    struct job_hist_info *j;
-    struct job_event *ev;
+    for (int32_t i = 0; i < j->num_events; i++) {
+        const struct job_event *ev = &j->events[i];
+        if (ev->type != type)
+            continue;
+        if (ev->event_time != event_time)
+            continue;
+        if (ev->rank != rank)
+            continue;
+        return 1;
+    }
 
+    return 0;
+}
+
+static void hist_apply_rank_fork(struct job_hist *jh,
+                                 const struct event_rec *rec)
+{
+    struct log_job_rank_fork e;
     memset(&e, 0, sizeof(e));
 
-    if (log_parse_job_fork(rec, &e) < 0)
+    if (log_parse_job_rank_fork(rec, &e) < 0)
         return;
 
-    j = hist_find(jh, e.job_id);
+    struct job_hist_info *j = hist_find(jh, e.job_id);
     if (j == NULL)
         return;
 
-    if (hist_event_exists(j, EVENT_JOB_FORK, rec->event_time))
+    if (hist_rank_event_exists(j, EVENT_JOB_RANK_FORK, rec->event_time,
+                               e.rank))
         return;
 
-    ev = event_add(j);
+    struct job_event *ev = event_add(j);
     if (ev == NULL)
         return;
 
-    ev->type = EVENT_JOB_FORK;
+    ev->type = EVENT_JOB_RANK_FORK;
     ev->event_time = rec->event_time;
+    ev->rank = e.rank;
     ev->pid = (pid_t) e.job_pid;
     ev->service_port = e.service_port;
+}
+
+static void hist_apply_rank_finish(struct job_hist *jh,
+                                   const struct event_rec *rec)
+{
+    struct log_job_rank_finish e;
+    memset(&e, 0, sizeof(e));
+
+    if (log_parse_job_rank_finish(rec, &e) < 0)
+        return;
+
+    struct job_hist_info *j = hist_find(jh, e.job_id);
+    if (j == NULL)
+        return;
+
+    if (hist_rank_event_exists(j, EVENT_JOB_RANK_FINISH, rec->event_time,
+                               e.rank))
+        return;
+
+    struct job_event *ev = event_add(j);
+    if (ev == NULL)
+        return;
+
+    ev->type = EVENT_JOB_RANK_FINISH;
+    ev->event_time = rec->event_time;
+    ev->rank = e.rank;
+    ev->rank_end = e.end;
+    ev->exit_status = e.exit_status;
+    ev->usage.mem_mb = e.mem_mb;
+    ev->usage.swap_mb = e.swap_mb;
+    ev->usage.cpu_time = e.cpu_time;
+}
+
+static void hist_apply_ending(struct job_hist *jh, const struct event_rec *rec)
+{
+    struct log_job_ending e;
+    memset(&e, 0, sizeof(e));
+
+    if (log_parse_job_ending(rec, &e) < 0)
+        return;
+
+    struct job_hist_info *j = hist_find(jh, e.job_id);
+    if (j == NULL)
+        return;
+
+    if (hist_event_exists(j, EVENT_JOB_ENDING, rec->event_time))
+        return;
+
+    struct job_event *ev = event_add(j);
+    if (ev == NULL)
+        return;
+
+    ev->type = EVENT_JOB_ENDING;
+    ev->event_time = rec->event_time;
+    ev->rank = e.rank;
+    ev->reason = e.reason;
 }
 
 static void hist_apply_signal(struct job_hist *jh, const struct event_rec *rec)
@@ -822,8 +897,16 @@ static void hist_apply_event(struct job_hist *jh, const struct event_rec *rec)
         hist_apply_start(jh, rec);
         return;
     }
-    if (rec->type == EVENT_JOB_FORK) {
-        hist_apply_fork(jh, rec);
+    if (rec->type == EVENT_JOB_RANK_FORK) {
+        hist_apply_rank_fork(jh, rec);
+        return;
+    }
+    if (rec->type == EVENT_JOB_RANK_FINISH) {
+        hist_apply_rank_finish(jh, rec);
+        return;
+    }
+    if (rec->type == EVENT_JOB_ENDING) {
+        hist_apply_ending(jh, rec);
         return;
     }
     if (rec->type == EVENT_JOB_SIGNAL) {

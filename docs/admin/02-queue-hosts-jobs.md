@@ -595,9 +595,21 @@ or a reject, `bjobs` shows `ENDING`. The usage reported at the end is
 the CPU time summed over the hosts, and the peak memory and swap of
 any host.
 
-Across an `mbd` restart the job keeps running. A host that finished
-its copy before the restart is reported missing by its `sbd`
-afterwards, and the job goes back to `PEND` once the others finished.
+Every host's part of the job is in the event log: when its copy
+started, how it ended (done, exit, rejected, lost) with its usage,
+and why `mbd` ended the job early. Across an `mbd` restart the job
+keeps running and keeps what each host did. `bhist -l` shows it per
+host, the rank and the host it ran on:
+
+```text
+  Dec 14 16:39:20  Dispatched to:  worker1 worker2
+  Dec 14 16:39:20  Forked  rank 0 on worker1  pid: 6473
+  Dec 14 16:39:20  Forked  rank 1 on worker2  pid: 6474
+  Dec 14 16:39:23  Host done  rank 1 on worker2 exit exit_status: 768 cpu: 0.00s mem: 0MB
+  Dec 14 16:39:23  Ending  rank 1 on worker2 failed, the others killed
+  Dec 14 16:39:25  Host done  rank 0 on worker1 exit exit_status: 9 cpu: 0.00s mem: 0MB
+  Dec 14 16:39:25  Finished  state: EXIT exit_status: 768
+```
 
 ## Services
 

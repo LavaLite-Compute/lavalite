@@ -12,6 +12,7 @@
 #include "base/lib/ll.syslog.h"
 #include "base/lib/ll.list.h"
 #include "base/lib/ll.channel.h"
+#include "batch/lib/log.h"
 #include "batch/lib/dependency.h"
 
 #include "llbatch.h"
@@ -23,14 +24,18 @@ enum job_list_id {
     JOB_LIST_ORPHAN, /* frozen, see replay_mark_orphans() */
 };
 
-/* why a job on every host ends before all its hosts finished on their
- * own, see every_host_end() */
-enum job_end {
-    END_NONE = 0,
-    END_EXIT, /* a host exited non zero: kill the others, then EXIT */
-    END_PEND, /* a host rejected the job or lost it: kill the others,
-               * then back to pending */
+/* The job on one of its hosts: its cgroup there. The rank is the index
+ * in run_hosts[]. A job of one host, or started on its first host only,
+ * has rank 0. */
+struct job_rank {
+    pid_t pid;                  /* 0: no pid from that host yet */
+    enum rank_end end;          /* RANK_END_NONE while running there */
+    int32_t exit_status;        /* wait status the host reported */
+    time_t fork_time;
+    time_t end_time;
+    struct job_res_usage usage; /* what its cgroup used */
 };
+
 
 // mbd_die exit value
 enum mbd_exit {
@@ -112,14 +117,15 @@ struct job_data {
     struct job_resources res; /* requested at submit */
     int run_nhosts;           /* the number of hosts where the job will run */
     struct mbd_host **run_hosts;
-    /* a job on every host: one slot per rank, the index in run_hosts[],
-     * allocated with it, see job_ranks_alloc(). Unused otherwise. */
-    pid_t *rank_pid;  /* 0: no pid from that host yet */
-    int *rank_exit;   /* wait status the host reported */
-    int *rank_done;   /* host finished, rejected or lost the job */
+    /* one per host, parallel to run_hosts[], allocated with it, see
+     * job_ranks_alloc(). A job on every host uses them all, any other
+     * job rank 0. */
+    struct job_rank *ranks;
     int ranks_forked; /* hosts that sent their pid */
     int ranks_done;   /* hosts done, the job ends when all are */
     enum job_end ending;
+    int ending_rank;
+    time_t ending_time;
     struct job_res_usage usage; /* cpu summed, memory and swap the peak
                                  * of any host */
     char gpu_assigned[LL_BUFSIZ_64];
@@ -374,7 +380,9 @@ int events_init(void);
 void reopen_job_events(void);
 void event_job_new(const struct job_data *, const struct wire_job_submit *);
 void event_job_start(const struct job_data *);
-void event_job_fork(const struct job_data *);
+void event_job_rank_fork(const struct job_data *, int);
+void event_job_rank_finish(const struct job_data *, int);
+void event_job_ending(const struct job_data *);
 void event_job_signal(const struct job_data *, const struct wire_job_sig *);
 void event_job_finish(const struct job_data *);
 void event_job_pend_susp(const struct job_data *);
@@ -463,6 +471,8 @@ int job_every_host(const struct job_data *);
 int job_ranks_alloc(struct job_data *);
 void job_ranks_free(struct job_data *);
 void job_ranks_reset(struct job_data *);
+void job_rank_done(struct job_data *, int, enum rank_end, int32_t,
+                   const struct wire_job_finish *);
 void every_host_reply(struct job_data *, struct mbd_host *,
                       const struct wire_job_reply *, int);
 void every_host_finish(struct job_data *, struct mbd_host *,

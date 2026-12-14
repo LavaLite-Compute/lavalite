@@ -6,8 +6,8 @@
 /*
  * bsub --every-host: the job script runs on every host of the job, one
  * copy per host, each in the job cgroup of its host. The rank of a
- * host is its index in run_hosts[], the per rank state sits in the
- * parallel arrays of job_data, see job_ranks_alloc().
+ * host is its index in run_hosts[], its state is job->ranks[rank],
+ * see job_ranks_alloc().
  *
  * All or nothing, every host must finish:
  *   - RUN once every host sent its pid, DISP until then
@@ -17,10 +17,9 @@
  *     back to pending once all of them finished
  * While mbd waits for the hosts to finish, bjobs shows ENDING.
  *
- * The log has one JOB_FORK and one JOB_FINISH for the job, per rank
- * records come later. Across an mbd restart the pids of the other
- * hosts come back when their sbd registers, a host that finished
- * before the restart is lost: its sbd reports the job missing.
+ * The log has a JOB_RANK_FORK and a JOB_RANK_FINISH for every host, a
+ * JOB_ENDING when mbd ends the job early, then the JOB_FINISH of the
+ * job. Replay and compaction keep the ranks across an mbd restart.
  */
 
 #include <string.h>
@@ -45,15 +44,10 @@ int job_every_host(const struct job_data *job)
 /* one slot per host the job asks for, allocated with run_hosts[] */
 int job_ranks_alloc(struct job_data *job)
 {
-    int n = job->res.num_hosts;
-
-    job->rank_pid = calloc(n, sizeof(job->rank_pid[0]));
-    job->rank_exit = calloc(n, sizeof(job->rank_exit[0]));
-    job->rank_done = calloc(n, sizeof(job->rank_done[0]));
-    if (job->rank_pid == NULL || job->rank_exit == NULL
-        || job->rank_done == NULL) {
-        LL_ERR("job=%ld calloc ranks num_hosts=%d failed", job->job_id, n);
-        job_ranks_free(job);
+    job->ranks = calloc(job->res.num_hosts, sizeof(job->ranks[0]));
+    if (job->ranks == NULL) {
+        LL_ERR("job=%ld calloc ranks num_hosts=%d failed", job->job_id,
+               job->res.num_hosts);
         return -1;
     }
 
@@ -62,26 +56,47 @@ int job_ranks_alloc(struct job_data *job)
 
 void job_ranks_free(struct job_data *job)
 {
-    free(job->rank_pid);
-    free(job->rank_exit);
-    free(job->rank_done);
-    job->rank_pid = NULL;
-    job->rank_exit = NULL;
-    job->rank_done = NULL;
+    free(job->ranks);
+    job->ranks = NULL;
 }
 
 /* at every dispatch, a requeued job starts again from nothing */
 void job_ranks_reset(struct job_data *job)
 {
-    int n = job->res.num_hosts;
-
-    memset(job->rank_pid, 0, n * sizeof(job->rank_pid[0]));
-    memset(job->rank_exit, 0, n * sizeof(job->rank_exit[0]));
-    memset(job->rank_done, 0, n * sizeof(job->rank_done[0]));
+    memset(job->ranks, 0, job->res.num_hosts * sizeof(job->ranks[0]));
     job->ranks_forked = 0;
     job->ranks_done = 0;
     job->ending = END_NONE;
+    job->ending_rank = 0;
+    job->ending_time = 0;
     memset(&job->usage, 0, sizeof(job->usage));
+}
+
+/* the host of rank is done with the job: record it, log it. Any job,
+ * a job of one host is rank 0. f: the usage its cgroup reported, NULL
+ * for a reject or a lost job */
+void job_rank_done(struct job_data *job, int rank, enum rank_end end,
+                   int32_t exit_status, const struct wire_job_finish *f)
+{
+    struct job_rank *r = &job->ranks[rank];
+
+    r->end = end;
+    r->exit_status = exit_status;
+    r->end_time = time(NULL);
+    if (f != NULL) {
+        r->usage.mem_mb = f->mem_mb;
+        r->usage.swap_mb = f->swap_mb;
+        r->usage.cpu_time = f->cpu_time;
+    }
+    job->ranks_done++;
+
+    job->usage.cpu_time += r->usage.cpu_time;
+    if (r->usage.mem_mb > job->usage.mem_mb)
+        job->usage.mem_mb = r->usage.mem_mb;
+    if (r->usage.swap_mb > job->usage.swap_mb)
+        job->usage.swap_mb = r->usage.swap_mb;
+
+    event_job_rank_finish(job, rank);
 }
 
 static const char *end_str(enum job_end why)
@@ -140,13 +155,17 @@ static void every_host_end(struct job_data *job, enum job_end why, int rank)
         return;
 
     job->ending = why;
+    job->ending_rank = rank;
+    job->ending_time = time(NULL);
+    event_job_ending(job);
+
     LL_INFO("job=%ld ending=%s by rank=%d host=%s", job->job_id,
             end_str(why), rank, job->run_hosts[rank]->net.name);
 
     for (int i = 0; i < job->run_nhosts; i++) {
-        if (job->rank_done[i])
+        if (job->ranks[i].end != RANK_END_NONE)
             continue;
-        if (job->rank_pid[i] == 0)
+        if (job->ranks[i].pid == 0)
             continue;
         rank_kill(job, i);
     }
@@ -198,9 +217,11 @@ void every_host_reply(struct job_data *job, struct mbd_host *host,
         return;
     }
 
+    struct job_rank *rk = &job->ranks[rank];
+
     /* rejected, sbd did not fork */
     if (r->state == JOB_PENDING) {
-        if (job->rank_done[rank]) {
+        if (rk->end != RANK_END_NONE) {
             LL_INFO("job=%ld rank=%d reject duplicate", job->job_id, rank);
             job_reply_ack(host, r->job_id);
             return;
@@ -210,22 +231,23 @@ void every_host_reply(struct job_data *job, struct mbd_host *host,
                 job->job_id, rank, host->net.name, status, strerror(status));
 
         host_taint(host, job->job_id);
-        job->rank_done[rank] = 1;
-        job->ranks_done++;
+        job_rank_done(job, rank, RANK_END_REJECT, 0, NULL);
         every_host_end(job, END_PEND, rank);
         job_reply_ack(host, r->job_id);
         every_host_done(job);
         return;
     }
 
-    if (job->rank_pid[rank] != 0 || job->rank_done[rank]) {
+    if (rk->pid != 0 || rk->end != RANK_END_NONE) {
         LL_INFO("job=%ld rank=%d pid=%d duplicate", job->job_id, rank, r->pid);
         job_reply_ack(host, r->job_id);
         return;
     }
 
-    job->rank_pid[rank] = (pid_t) r->pid;
+    rk->pid = (pid_t) r->pid;
+    rk->fork_time = time(NULL);
     job->ranks_forked++;
+    event_job_rank_fork(job, rank);
     LL_INFO("job=%ld rank=%d host=%s pid=%d forked=%d/%d", job->job_id, rank,
             host->net.name, r->pid, job->ranks_forked, job->run_nhosts);
 
@@ -245,12 +267,11 @@ void every_host_reply(struct job_data *job, struct mbd_host *host,
     if (job->ranks_forked < job->run_nhosts)
         return;
 
-    job->pid = job->rank_pid[0];
-    job->fork_time = time(NULL);
+    job->pid = job->ranks[0].pid;
+    job->fork_time = rk->fork_time;
     job->pid_wait_time = 0;
     if (job->run_start == 0)
         job->run_start = job->fork_time;
-    event_job_fork(job);
 
     LL_INFO("job=%ld running on all %d hosts pid=%d", job->job_id,
             job->run_nhosts, job->pid);
@@ -262,22 +283,17 @@ void every_host_finish(struct job_data *job, struct mbd_host *n,
     int rank = job_sbd_rank(job, n);
     assert(rank >= 0);
 
-    if (job->rank_done[rank]) {
+    if (job->ranks[rank].end != RANK_END_NONE) {
         LL_INFO("job=%ld rank=%d finish duplicate from=%s", job->job_id, rank,
                 n->net.name);
         job_finish_ack(n, f->job_id);
         return;
     }
 
-    job->rank_done[rank] = 1;
-    job->ranks_done++;
-    job->rank_exit[rank] = f->exit_status;
-
-    job->usage.cpu_time += f->cpu_time;
-    if (f->mem_mb > job->usage.mem_mb)
-        job->usage.mem_mb = f->mem_mb;
-    if (f->swap_mb > job->usage.swap_mb)
-        job->usage.swap_mb = f->swap_mb;
+    enum rank_end end = RANK_END_DONE;
+    if (f->state != 0)
+        end = RANK_END_EXIT;
+    job_rank_done(job, rank, end, f->exit_status, f);
 
     LL_INFO("job=%ld rank=%d host=%s finished state=%d exit_status=%d "
             "done=%d/%d", job->job_id, rank, n->net.name, f->state,
@@ -299,7 +315,7 @@ void every_host_missing(struct job_data *job, struct mbd_host *n)
     int rank = job_sbd_rank(job, n);
     assert(rank >= 0);
 
-    if (job->rank_done[rank]) {
+    if (job->ranks[rank].end != RANK_END_NONE) {
         LL_ERRX("job=%ld rank=%d missing from sbd=%s, already done",
                 job->job_id, rank, n->net.name);
         return;
@@ -308,8 +324,7 @@ void every_host_missing(struct job_data *job, struct mbd_host *n)
     LL_INFO("job=%ld rank=%d reported missing by sbd=%s", job->job_id, rank,
             n->net.name);
 
-    job->rank_done[rank] = 1;
-    job->ranks_done++;
+    job_rank_done(job, rank, RANK_END_LOST, 0, NULL);
     every_host_end(job, END_PEND, rank);
     every_host_done(job);
 }
@@ -326,7 +341,7 @@ int every_host_signal(struct job_data *job, const struct wire_job_sig *ws)
     for (int i = 0; i < job->run_nhosts; i++) {
         struct mbd_host *h = job->run_hosts[i];
 
-        if (job->rank_done[i])
+        if (job->ranks[i].end != RANK_END_NONE)
             continue;
 
         if (h->sbd_chan < 0) {
@@ -364,9 +379,9 @@ void every_host_pid_timeout(struct job_data *job, time_t now)
     for (int i = 0; i < job->run_nhosts; i++) {
         struct mbd_host *h = job->run_hosts[i];
 
-        if (job->rank_done[i])
+        if (job->ranks[i].end != RANK_END_NONE)
             continue;
-        if (job->rank_pid[i] != 0)
+        if (job->ranks[i].pid != 0)
             continue;
         if (h->sbd_chan < 0)
             continue;

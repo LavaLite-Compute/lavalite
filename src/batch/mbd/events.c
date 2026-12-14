@@ -361,21 +361,87 @@ void event_job_start(const struct job_data *job)
     fclose(fp);
 }
 
-void event_job_fork(const struct job_data *job)
+static void rank_fork_rec(const struct job_data *job, int rank,
+                          struct log_job_rank_fork *e)
 {
-    struct log_job_fork e;
-    memset(&e, 0, sizeof(e));
+    const struct job_rank *r = &job->ranks[rank];
 
-    e.job_id = job->job_id;
-    e.fork_time = job->fork_time;
-    e.job_pid = job->pid;
-    if (job->svc_inst != NULL)
-        e.service_port = job->svc_inst->port;
+    memset(e, 0, sizeof(*e));
+    e->job_id = job->job_id;
+    e->rank = rank;
+    e->job_pid = r->pid;
+    e->fork_time = r->fork_time;
+    if (job->svc_inst != NULL && rank == 0)
+        e->service_port = job->svc_inst->port;
+}
+
+static void rank_finish_rec(const struct job_data *job, int rank,
+                            struct log_job_rank_finish *e)
+{
+    const struct job_rank *r = &job->ranks[rank];
+
+    memset(e, 0, sizeof(*e));
+    e->job_id = job->job_id;
+    e->rank = rank;
+    e->end = r->end;
+    e->exit_status = r->exit_status;
+    e->mem_mb = r->usage.mem_mb;
+    e->swap_mb = r->usage.swap_mb;
+    e->cpu_time = r->usage.cpu_time;
+    e->end_time = r->end_time;
+}
+
+static void ending_rec(const struct job_data *job, struct log_job_ending *e)
+{
+    memset(e, 0, sizeof(*e));
+    e->job_id = job->job_id;
+    e->reason = job->ending;
+    e->rank = job->ending_rank;
+    e->event_time = job->ending_time;
+}
+
+/* the sbd of the host of rank forked the job script */
+void event_job_rank_fork(const struct job_data *job, int rank)
+{
+    struct log_job_rank_fork e;
+    rank_fork_rec(job, rank, &e);
 
     FILE *fp = open_manifest();
-    if (log_write_job_fork(fp, &e) < 0) {
+    if (log_write_job_rank_fork(fp, &e) < 0) {
         fclose(fp);
-        LL_ERR("log_write_job_fork failed job=%ld", job->job_id);
+        LL_ERR("job=%ld log_write_job_rank_fork rank=%d failed", job->job_id,
+               rank);
+        mbd_die(MBD_EXIT_EVENTS);
+    }
+    fclose(fp);
+}
+
+/* the host of rank is done with the job */
+void event_job_rank_finish(const struct job_data *job, int rank)
+{
+    struct log_job_rank_finish e;
+    rank_finish_rec(job, rank, &e);
+
+    FILE *fp = open_manifest();
+    if (log_write_job_rank_finish(fp, &e) < 0) {
+        fclose(fp);
+        LL_ERR("job=%ld log_write_job_rank_finish rank=%d failed",
+               job->job_id, rank);
+        mbd_die(MBD_EXIT_EVENTS);
+    }
+    fclose(fp);
+}
+
+/* mbd ends a job on every host before all its hosts finished */
+void event_job_ending(const struct job_data *job)
+{
+    struct log_job_ending e;
+    ending_rec(job, &e);
+
+    FILE *fp = open_manifest();
+    if (log_write_job_ending(fp, &e) < 0) {
+        fclose(fp);
+        LL_ERR("job=%ld log_write_job_ending failed", job->job_id);
         mbd_die(MBD_EXIT_EVENTS);
     }
     fclose(fp);
@@ -858,6 +924,9 @@ static void replay_job_start(const struct event_rec *rec)
 
     job->state = JOB_RUNNING;
     job->dispatch_time = e.dispatch_time;
+    /* every dispatch starts its ranks from nothing, as
+     * mbd_dispatch_job() does */
+    job_ranks_reset(job);
     /* sched.c released the dependency at this dispatch */
     if (job->deps.count > 0)
         job->deps_done = 1;
@@ -872,38 +941,124 @@ static void replay_job_start(const struct event_rec *rec)
         replay_service_job_start(job);
 }
 
-static void replay_job_fork(const struct event_rec *rec)
+/* the rank of a rank record, checked against the hosts of the job */
+static struct job_rank *replay_rank(struct job_data *job, int rank,
+                                    const char *what)
 {
-    struct log_job_fork e;
+    if (rank < 0 || rank >= job->run_nhosts) {
+        LL_ERRX("job=%ld %s rank=%d not in run_nhosts=%d", job->job_id, what,
+                rank, job->run_nhosts);
+        return NULL;
+    }
+    return &job->ranks[rank];
+}
 
-    if (log_parse_job_fork(rec, &e) < 0) {
-        LL_ERR("parse JOB_FORK failed");
+static void replay_job_rank_fork(const struct event_rec *rec)
+{
+    struct log_job_rank_fork e;
+
+    if (log_parse_job_rank_fork(rec, &e) < 0) {
+        LL_ERR("parse JOB_RANK_FORK failed");
         return;
     }
     struct job_data *job = job_find(e.job_id);
     if (job == NULL) {
-        LL_ERR("JOB_FORK job=%ld not found", e.job_id);
+        LL_ERR("JOB_RANK_FORK job=%ld not found", e.job_id);
         return;
     }
-    job->pid = (pid_t) e.job_pid;
-    job->fork_time = e.fork_time;
-    /* a job on every host: the log has the first host's pid only, the
-     * others resend theirs when their sbd registers, see
-     * build_sbd_run_list() */
-    if (job_every_host(job)) {
-        job->rank_pid[0] = job->pid;
-        job->ranks_forked = 1;
-    }
-    /* first fork, unless compaction already restored it in JOB_NEW */
-    if (job->run_start == 0)
-        job->run_start = e.fork_time;
-    if (job_is_service(job)) {
+    struct job_rank *r = replay_rank(job, e.rank, "JOB_RANK_FORK");
+    if (r == NULL)
+        return;
+
+    if (r->pid == 0)
+        job->ranks_forked++;
+    r->pid = (pid_t) e.job_pid;
+    r->fork_time = e.fork_time;
+
+    if (job_is_service(job) && e.rank == 0) {
         job->svc_inst->port = e.service_port;
         job->svc_inst->status = SVC_RUNNING;
     }
 
-    LL_DEBUG("JOB_FORK job=%ld pid=%d port=%d", e.job_id, e.job_pid,
-             e.service_port);
+    LL_DEBUG("JOB_RANK_FORK job=%ld rank=%d pid=%d port=%d", e.job_id,
+             e.rank, e.job_pid, e.service_port);
+
+    /* the job runs once every host it runs on forked: rank 0, or every
+     * rank of a job on every host. Its pid is rank 0's, its fork time
+     * the last host's */
+    int need = 1;
+    if (job_every_host(job))
+        need = job->run_nhosts;
+    if (job->ranks_forked < need)
+        return;
+
+    job->pid = job->ranks[0].pid;
+    job->fork_time = 0;
+    for (int i = 0; i < need; i++) {
+        if (job->ranks[i].fork_time > job->fork_time)
+            job->fork_time = job->ranks[i].fork_time;
+    }
+    /* first fork, unless compaction already restored it in JOB_NEW */
+    if (job->run_start == 0)
+        job->run_start = job->fork_time;
+}
+
+static void replay_job_rank_finish(const struct event_rec *rec)
+{
+    struct log_job_rank_finish e;
+
+    if (log_parse_job_rank_finish(rec, &e) < 0) {
+        LL_ERR("parse JOB_RANK_FINISH failed");
+        return;
+    }
+    struct job_data *job = job_find(e.job_id);
+    if (job == NULL) {
+        LL_ERR("JOB_RANK_FINISH job=%ld not found", e.job_id);
+        return;
+    }
+    struct job_rank *r = replay_rank(job, e.rank, "JOB_RANK_FINISH");
+    if (r == NULL)
+        return;
+
+    if (r->end == RANK_END_NONE)
+        job->ranks_done++;
+    r->end = e.end;
+    r->exit_status = e.exit_status;
+    r->end_time = e.end_time;
+    r->usage.mem_mb = e.mem_mb;
+    r->usage.swap_mb = e.swap_mb;
+    r->usage.cpu_time = e.cpu_time;
+
+    job->usage.cpu_time += e.cpu_time;
+    if (e.mem_mb > job->usage.mem_mb)
+        job->usage.mem_mb = e.mem_mb;
+    if (e.swap_mb > job->usage.swap_mb)
+        job->usage.swap_mb = e.swap_mb;
+
+    LL_DEBUG("JOB_RANK_FINISH job=%ld rank=%d end=%d exit_status=%d",
+             e.job_id, e.rank, e.end, e.exit_status);
+}
+
+static void replay_job_ending(const struct event_rec *rec)
+{
+    struct log_job_ending e;
+
+    if (log_parse_job_ending(rec, &e) < 0) {
+        LL_ERR("parse JOB_ENDING failed");
+        return;
+    }
+    struct job_data *job = job_find(e.job_id);
+    if (job == NULL) {
+        LL_ERR("JOB_ENDING job=%ld not found", e.job_id);
+        return;
+    }
+
+    job->ending = (enum job_end) e.reason;
+    job->ending_rank = e.rank;
+    job->ending_time = e.event_time;
+
+    LL_DEBUG("JOB_ENDING job=%ld reason=%d rank=%d", e.job_id, e.reason,
+             e.rank);
 }
 
 static void replay_job_signal(const struct event_rec *rec)
@@ -1311,8 +1466,16 @@ int jobs_replay(void)
             replay_job_start(&rec);
             continue;
         }
-        if (rec.type == EVENT_JOB_FORK) {
-            replay_job_fork(&rec);
+        if (rec.type == EVENT_JOB_RANK_FORK) {
+            replay_job_rank_fork(&rec);
+            continue;
+        }
+        if (rec.type == EVENT_JOB_RANK_FINISH) {
+            replay_job_rank_finish(&rec);
+            continue;
+        }
+        if (rec.type == EVENT_JOB_ENDING) {
+            replay_job_ending(&rec);
             continue;
         }
         if (rec.type == EVENT_JOB_SIGNAL) {
@@ -1450,19 +1613,34 @@ static void compact_write_job_start(FILE *fp, const struct job_data *job)
         mbd_die(MBD_EXIT_EVENTS);
 }
 
-static void compact_write_job_fork(FILE *fp, const struct job_data *job)
+/* the ranks of a dispatched job as they are in memory: a fork for each
+ * host with a pid, a finish for each host done, and the ending */
+static void compact_write_job_ranks(FILE *fp, const struct job_data *job)
 {
-    struct log_job_fork e;
-    memset(&e, 0, sizeof(e));
+    for (int i = 0; i < job->run_nhosts; i++) {
+        if (job->ranks[i].pid == 0)
+            continue;
+        struct log_job_rank_fork e;
+        rank_fork_rec(job, i, &e);
+        if (log_write_job_rank_fork(fp, &e) < 0)
+            mbd_die(MBD_EXIT_EVENTS);
+    }
 
-    e.job_id = job->job_id;
-    e.fork_time = job->fork_time;
-    e.job_pid = job->pid;
-    if (job->svc_inst != NULL)
-        e.service_port = job->svc_inst->port;
+    for (int i = 0; i < job->run_nhosts; i++) {
+        if (job->ranks[i].end == RANK_END_NONE)
+            continue;
+        struct log_job_rank_finish e;
+        rank_finish_rec(job, i, &e);
+        if (log_write_job_rank_finish(fp, &e) < 0)
+            mbd_die(MBD_EXIT_EVENTS);
+    }
 
-    if (log_write_job_fork(fp, &e) < 0)
-        mbd_die(MBD_EXIT_EVENTS);
+    if (job->ending != END_NONE) {
+        struct log_job_ending e;
+        ending_rec(job, &e);
+        if (log_write_job_ending(fp, &e) < 0)
+            mbd_die(MBD_EXIT_EVENTS);
+    }
 }
 
 /* a suspended running job stays suspended across the rewrite */
@@ -1506,17 +1684,16 @@ static void compact_write_job_finish(FILE *fp, const struct job_data *job)
  * without ever starting (killed while still pending), and emitting a
  * JOB_START it never had would corrupt replay state.
  *
- * fork_time gates JOB_FORK independently of dispatch_time: a dispatched
- * job can be rejected by sbd and never fork at all, so a started job
- * with no fork is a real, expected case -- not a state to assert against.
+ * Each rank writes its JOB_RANK_FORK only with a pid: a dispatched job
+ * can be rejected by sbd and never fork at all, so a started job with
+ * no fork is a real, expected case -- not a state to assert against.
  */
 static void compact_write_job_finished(FILE *fp, const struct job_data *job)
 {
     compact_write_job_new(fp, job);
     if (job->dispatch_time) {
         compact_write_job_start(fp, job);
-        if (job->fork_time)
-            compact_write_job_fork(fp, job);
+        compact_write_job_ranks(fp, job);
     }
     compact_write_job_finish(fp, job);
 }
@@ -1597,8 +1774,7 @@ static void manifest_rebuild(void)
         struct job_data *job = (struct job_data *) e;
         compact_write_job_new(fp, job);
         compact_write_job_start(fp, job);
-        if (job->fork_time)
-            compact_write_job_fork(fp, job);
+        compact_write_job_ranks(fp, job);
         compact_write_job_susp(fp, job);
     }
 
@@ -1612,8 +1788,7 @@ static void manifest_rebuild(void)
         compact_write_job_new(fp, job);
         if (job->dispatch_time) {
             compact_write_job_start(fp, job);
-            if (job->fork_time)
-                compact_write_job_fork(fp, job);
+            compact_write_job_ranks(fp, job);
             compact_write_job_susp(fp, job);
         }
     }

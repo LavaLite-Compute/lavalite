@@ -19,7 +19,7 @@ static const char *event_names[] = {
     [EVENT_NULL] = "NULL",
     [EVENT_JOB_NEW] = "JOB_NEW",
     [EVENT_JOB_START] = "JOB_START",
-    [EVENT_JOB_FORK] = "JOB_FORK",
+    [EVENT_JOB_RANK_FORK] = "JOB_RANK_FORK",
     [EVENT_JOB_SIGNAL] = "JOB_SIGNAL",
     [EVENT_JOB_FINISH] = "JOB_FINISH",
     [EVENT_JOB_PEND_SUSP] = "JOB_PEND_SUSP",
@@ -29,6 +29,8 @@ static const char *event_names[] = {
     [EVENT_JOB_PRIORITY] = "JOB_PRIORITY",
     [EVENT_JOB_PEND] = "JOB_PEND",
     [EVENT_JOB_RESUME] = "JOB_RESUME",
+    [EVENT_JOB_RANK_FINISH] = "JOB_RANK_FINISH",
+    [EVENT_JOB_ENDING] = "JOB_ENDING",
     [EVENT_COUNT] = NULL,
 };
 
@@ -269,29 +271,88 @@ int log_parse_job_start(const struct event_rec *rec, struct log_job_start *j)
 }
 
 /* -----------------------------------------------------------------------
- * JOB_FORK
+ * JOB_RANK_FORK
  * ----------------------------------------------------------------------- */
 
-int log_write_job_fork(FILE *fp, const struct log_job_fork *j)
+int log_write_job_rank_fork(FILE *fp, const struct log_job_rank_fork *j)
 {
-    if (write_hdr(fp, EVENT_JOB_FORK, j->fork_time) < 0)
+    if (write_hdr(fp, EVENT_JOB_RANK_FORK, j->fork_time) < 0)
         return -1;
-    if (fprintf(fp, " %ld %d %d\n", j->job_id, j->job_pid,
+    if (fprintf(fp, " %ld %d %d %d\n", j->job_id, j->rank, j->job_pid,
                 j->service_port) < 0)
         return -1;
     return 0;
 }
 
-int log_parse_job_fork(const struct event_rec *rec, struct log_job_fork *j)
+int log_parse_job_rank_fork(const struct event_rec *rec,
+                            struct log_job_rank_fork *j)
 {
-    int n = sscanf(rec->rest, " %ld %d %d", &j->job_id, &j->job_pid,
-                   &j->service_port);
-    if (n != 3) {
+    int n = sscanf(rec->rest, " %ld %d %d %d", &j->job_id, &j->rank,
+                   &j->job_pid, &j->service_port);
+    if (n != 4) {
         errno = EINVAL;
         return -1;
     }
 
     j->fork_time = rec->event_time;
+
+    return 0;
+}
+
+/* -----------------------------------------------------------------------
+ * JOB_RANK_FINISH
+ * ----------------------------------------------------------------------- */
+
+int log_write_job_rank_finish(FILE *fp, const struct log_job_rank_finish *j)
+{
+    if (write_hdr(fp, EVENT_JOB_RANK_FINISH, j->end_time) < 0)
+        return -1;
+    if (fprintf(fp, " %ld %d %d %d %lu %lu %.2f\n", j->job_id, j->rank,
+                j->end, j->exit_status, j->mem_mb, j->swap_mb,
+                j->cpu_time) < 0)
+        return -1;
+    return 0;
+}
+
+int log_parse_job_rank_finish(const struct event_rec *rec,
+                              struct log_job_rank_finish *j)
+{
+    int n = sscanf(rec->rest, " %ld %d %d %d %lu %lu %lf", &j->job_id,
+                   &j->rank, &j->end, &j->exit_status, &j->mem_mb,
+                   &j->swap_mb, &j->cpu_time);
+    if (n != 7) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    j->end_time = rec->event_time;
+
+    return 0;
+}
+
+/* -----------------------------------------------------------------------
+ * JOB_ENDING
+ * ----------------------------------------------------------------------- */
+
+int log_write_job_ending(FILE *fp, const struct log_job_ending *j)
+{
+    if (write_hdr(fp, EVENT_JOB_ENDING, j->event_time) < 0)
+        return -1;
+    if (fprintf(fp, " %ld %d %d\n", j->job_id, j->reason, j->rank) < 0)
+        return -1;
+    return 0;
+}
+
+int log_parse_job_ending(const struct event_rec *rec, struct log_job_ending *j)
+{
+    int n = sscanf(rec->rest, " %ld %d %d", &j->job_id, &j->reason,
+                   &j->rank);
+    if (n != 3) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    j->event_time = rec->event_time;
 
     return 0;
 }

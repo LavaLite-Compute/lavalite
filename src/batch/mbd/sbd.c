@@ -30,7 +30,7 @@ static int build_sbd_run_list(struct mbd_host *n,
         if (rank < 0)
             continue;
         /* a host done with a job on every host forgot it */
-        if (job_every_host(job) && job->rank_done[rank])
+        if (job_every_host(job) && job->ranks[rank].end != RANK_END_NONE)
             continue;
         count++;
     }
@@ -54,9 +54,9 @@ static int build_sbd_run_list(struct mbd_host *n,
             continue;
         pid_t pid = job->pid;
         if (job_every_host(job)) {
-            if (job->rank_done[rank])
+            if (job->ranks[rank].end != RANK_END_NONE)
                 continue;
-            pid = job->rank_pid[rank];
+            pid = job->ranks[rank].pid;
         }
         /* sbd syncs up on this list, restart the pid wait */
         if (pid == 0)
@@ -428,8 +428,10 @@ int mbd_dispatch_job(struct job_data *job)
                 return -1;
             }
         }
-        job_ranks_reset(job);
     }
+    /* every dispatch starts its ranks from nothing, a job of one host
+     * uses rank 0 */
+    job_ranks_reset(job);
 
     struct wire_job_start ws;
     memset(&ws, 0, sizeof(ws));
@@ -595,6 +597,9 @@ void mbd_job_missing(struct mbd_host *n, XDR *xdrs)
                 job_state_str(job->state));
         return;
     }
+
+    /* the job on its one host, rank 0, is lost */
+    job_rank_done(job, 0, RANK_END_LOST, 0, NULL);
 
     // Free host resources
     reset_host_resources(job);

@@ -262,8 +262,12 @@ struct job_event {
     int32_t state;        /* JOB_START, JOB_FINISH */
     int32_t exit_status;  /* JOB_FINISH */
     int32_t signal;       /* JOB_SIGNAL */
-    pid_t pid;            /* JOB_FORK */
-    int32_t service_port; /* JOB_FORK: 0 for batch jobs */
+    pid_t pid;            /* JOB_RANK_FORK */
+    int32_t service_port; /* JOB_RANK_FORK: 0 for batch jobs */
+    int32_t rank;         /* JOB_RANK_FORK, JOB_RANK_FINISH, JOB_ENDING */
+    int32_t rank_end;     /* JOB_RANK_FINISH: enum rank_end of log.h */
+    int32_t reason;       /* JOB_ENDING: enum job_end of log.h */
+    struct job_res_usage usage; /* JOB_RANK_FINISH: that host's usage */
     char *run_hosts;      /* JOB_START */
     char *from_queue;     /* JOB_MOVE */
     char *to_queue;       /* JOB_MOVE */

@@ -115,6 +115,12 @@ lifecycle history, including events such as:
 - Completion
 - Exit
 
+A job on more than one host shows each host's part: **Forked** with
+its rank and host, **Host done** with how it ended there (done,
+exit, rejected, lost) and its usage, and **Ending** when **mbd**
+ended a job on every host early. A job on one host shows **Forked**
+with its pid and, done there, only **Finished**.
+
 ## Array Jobs
 
 A bare array_id (see **bsub**(1) **--array**) displays every element

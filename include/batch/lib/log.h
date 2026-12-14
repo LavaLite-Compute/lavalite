@@ -14,7 +14,7 @@
 
 #include "base/lib/ll.bufsiz.h"
 
-#define LOG_VERSION 2
+#define LOG_VERSION 3
 
 /*
  * Event types. Values are stable on disk -- do not reorder.
@@ -23,7 +23,7 @@ enum event_type {
     EVENT_NULL,
     EVENT_JOB_NEW,         /* job submitted, enters PEND          */
     EVENT_JOB_START,       /* scheduler dispatched, enters RUN    */
-    EVENT_JOB_FORK,        /* sbd forked child, pid known         */
+    EVENT_JOB_RANK_FORK,   /* sbd of one host forked, pid known   */
     EVENT_JOB_SIGNAL,      /* mbd sent signal to job via sbd      */
     EVENT_JOB_FINISH,      /* job done, exit_status tells story   */
     EVENT_JOB_PEND_SUSP,   /* user suspended pending job          */
@@ -33,6 +33,8 @@ enum event_type {
     EVENT_JOB_PRIORITY,    /* job priority changed */
     EVENT_JOB_PEND,        /* dispatched job returned to pending */
     EVENT_JOB_RESUME,      /* sbd resumed suspended running job   */
+    EVENT_JOB_RANK_FINISH, /* one host done: finished, rejected, lost */
+    EVENT_JOB_ENDING,      /* mbd ends a job on every host early  */
     EVENT_COUNT
 };
 
@@ -113,14 +115,65 @@ struct log_job_start {
 };
 
 /*
- * log_job_fork: sbd forked the child. pid is now known.
- * This is the barrier -- no signal or operation is valid before this.
+ * A job is its cgroup on each of its hosts. The rank of a host is its
+ * index in the run hosts of JOB_START, a job of one host, or a job
+ * started on its first host only, is rank 0.
+ *
+ * log_job_rank_fork: the sbd of one host forked the job script, its
+ * pid is known. Every host of the job forked: the job runs.
  */
-struct log_job_fork {
+struct log_job_rank_fork {
     int64_t job_id;
+    int32_t rank;
     int32_t job_pid;
     int32_t service_port; /* service jobs: endpoint port picked by sbd */
     time_t fork_time; /* mbd clock: set by caller before write */
+};
+
+/* how one host was done with the job */
+enum rank_end {
+    RANK_END_NONE = 0, /* still running there */
+    RANK_END_DONE,     /* finished, exit 0 */
+    RANK_END_EXIT,     /* finished, non zero */
+    RANK_END_REJECT,   /* sbd rejected it, never forked */
+    RANK_END_LOST,     /* sbd reported it missing */
+};
+
+/*
+ * log_job_rank_finish: one host is done with the job, the usage its
+ * cgroup reported, 0 for a reject or a lost job.
+ */
+struct log_job_rank_finish {
+    int64_t job_id;
+    int32_t rank;
+    int32_t end; /* enum rank_end */
+    int32_t exit_status;
+    uint64_t mem_mb;
+    uint64_t swap_mb;
+    double cpu_time;
+    time_t end_time; /* mbd clock: set by caller before write */
+};
+
+/* why a job on every host ends before all its hosts finished on their
+ * own, see every_host_end() */
+enum job_end {
+    END_NONE = 0,
+    END_EXIT, /* a host exited non zero: kill the others, then EXIT */
+    END_PEND, /* a host rejected the job or lost it: kill the others,
+               * then back to pending */
+};
+
+/*
+ * log_job_ending: mbd decided a job on every host ends before all its
+ * hosts finished: the host of rank failed (EXIT) or rejected or lost
+ * the job (PEND). The others are killed, the job ends once every
+ * host is done.
+ */
+struct log_job_ending {
+    int64_t job_id;
+    int32_t reason; /* enum job_end */
+    int32_t rank;
+    time_t event_time;
 };
 
 /*
@@ -200,7 +253,11 @@ int log_read_hdr(FILE *, struct event_rec *);
 /* Payload parsers -- operate on rec->rest from log_read_hdr */
 int log_parse_job_new(const struct event_rec *, struct log_job_new *);
 int log_parse_job_start(const struct event_rec *, struct log_job_start *);
-int log_parse_job_fork(const struct event_rec *, struct log_job_fork *);
+int log_parse_job_rank_fork(const struct event_rec *,
+                            struct log_job_rank_fork *);
+int log_parse_job_rank_finish(const struct event_rec *,
+                              struct log_job_rank_finish *);
+int log_parse_job_ending(const struct event_rec *, struct log_job_ending *);
 int log_parse_job_signal(const struct event_rec *, struct log_job_signal *);
 int log_parse_job_finish(const struct event_rec *, struct log_job_finish *);
 int log_parse_job_susp(const struct event_rec *, struct log_job_susp *);
@@ -216,7 +273,9 @@ int log_parse_job_pend(const struct event_rec *, struct log_job_pend *);
 /* Writers -- write header + payload + newline in one call */
 int log_write_job_new(FILE *, const struct log_job_new *);
 int log_write_job_start(FILE *, const struct log_job_start *);
-int log_write_job_fork(FILE *, const struct log_job_fork *);
+int log_write_job_rank_fork(FILE *, const struct log_job_rank_fork *);
+int log_write_job_rank_finish(FILE *, const struct log_job_rank_finish *);
+int log_write_job_ending(FILE *, const struct log_job_ending *);
 int log_write_job_signal(FILE *, const struct log_job_signal *);
 int log_write_job_finish(FILE *, const struct log_job_finish *);
 int log_write_job_susp(FILE *, const struct log_job_susp *);

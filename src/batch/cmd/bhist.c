@@ -48,8 +48,12 @@ static const char *event_type_str(int32_t type)
         return "Submitted";
     case EVENT_JOB_START:
         return "Dispatched";
-    case EVENT_JOB_FORK:
+    case EVENT_JOB_RANK_FORK:
         return "Forked";
+    case EVENT_JOB_RANK_FINISH:
+        return "Host done";
+    case EVENT_JOB_ENDING:
+        return "Ending";
     case EVENT_JOB_SIGNAL:
         return "Signal";
     case EVENT_JOB_FINISH:
@@ -105,6 +109,46 @@ static void print_run_hosts(const char *s, int indent)
         col += 1 + len;
     }
     printf("\n");
+}
+
+/* the host of rank in the run hosts of a JOB_START, "hostA hostB" */
+static void rank_host(const char *run_hosts, int32_t rank, char *buf,
+                      size_t len)
+{
+    char tmp[LL_BUFSIZ_4K];
+    char *save;
+    int32_t i = 0;
+
+    snprintf(buf, len, "-");
+    if (run_hosts == NULL)
+        return;
+
+    snprintf(tmp, sizeof(tmp), "%s", run_hosts);
+    char *tok = strtok_r(tmp, " ", &save);
+    while (tok != NULL) {
+        if (i == rank) {
+            snprintf(buf, len, "%s", tok);
+            return;
+        }
+        i++;
+        tok = strtok_r(NULL, " ", &save);
+    }
+}
+
+static const char *rank_end_str(int32_t end)
+{
+    switch (end) {
+    case RANK_END_DONE:
+        return "done";
+    case RANK_END_EXIT:
+        return "exit";
+    case RANK_END_REJECT:
+        return "rejected";
+    case RANK_END_LOST:
+        return "lost";
+    default:
+        return "?";
+    }
 }
 
 /* -----------------------------------------------------------------------
@@ -313,8 +357,21 @@ static void print_job_full(const struct job_hist_info *j)
 
     printf("\n");
 
+    /* the hosts of the last dispatch, to name the host of a rank */
+    const char *run_hosts = NULL;
+
     for (i = 0; i < j->num_events; i++) {
         const struct job_event *e = &j->events[i];
+        char host[LL_BUFSIZ_256];
+
+        if (e->type == EVENT_JOB_START)
+            run_hosts = e->run_hosts;
+
+        /* a job of one host: its rank 0 finish is the job's, the
+         * Finished line says it. A reject or a lost job is shown */
+        if (e->type == EVENT_JOB_RANK_FINISH && j->num_hosts == 1
+            && (e->rank_end == RANK_END_DONE || e->rank_end == RANK_END_EXIT))
+            continue;
 
         printf("  %s  %s", fmt_time(e->event_time), event_type_str(e->type));
 
@@ -329,10 +386,31 @@ static void print_job_full(const struct job_hist_info *j)
             if (e->gpu_assigned != NULL && e->gpu_assigned[0] != 0)
                 printf("  %*s  GPU devices:  %s\n", 14, "", e->gpu_assigned);
             continue;
-        case EVENT_JOB_FORK:
+        case EVENT_JOB_RANK_FORK:
+            if (j->num_hosts > 1) {
+                rank_host(run_hosts, e->rank, host, sizeof(host));
+                printf("  rank %d on %s", e->rank, host);
+            }
             printf("  pid: %d", (int) e->pid);
             if (e->service_port != 0)
                 printf(" port: %d", e->service_port);
+            break;
+        case EVENT_JOB_RANK_FINISH:
+            rank_host(run_hosts, e->rank, host, sizeof(host));
+            printf("  rank %d on %s %s", e->rank, host,
+                   rank_end_str(e->rank_end));
+            if (e->rank_end == RANK_END_DONE || e->rank_end == RANK_END_EXIT)
+                printf(" exit_status: %d cpu: %.2fs mem: %luMB",
+                       e->exit_status, e->usage.cpu_time, e->usage.mem_mb);
+            break;
+        case EVENT_JOB_ENDING:
+            rank_host(run_hosts, e->rank, host, sizeof(host));
+            if (e->reason == END_EXIT)
+                printf("  rank %d on %s failed, the others killed", e->rank,
+                       host);
+            else
+                printf("  rank %d on %s rejected or lost, the others "
+                       "killed, back to pending", e->rank, host);
             break;
         case EVENT_JOB_SIGNAL:
             printf("  signal: %d", e->signal);

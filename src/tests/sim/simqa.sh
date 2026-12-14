@@ -837,10 +837,14 @@ every_write()
 {
     mkdir -p $QA/every; chmod 777 $QA/every
     # $1 rank that exits 3 after 2 seconds, none: no rank; $2 seconds the
-    # others sleep, with a 96xx tag to find them
+    # others sleep, with a 96xx tag to find them; $3 rank that exits 0
+    # at once, optional
     cat > $QA/every.sh <<END
 #!/bin/sh
 env > $QA/every/\$LL_JOBID.\$LL_HOST_RANK
+if [ "\$LL_HOST_RANK" = "\$3" ]; then
+    exit 0
+fi
 if [ "\$LL_HOST_RANK" = "\$1" ]; then
     sleep 2
     exit 3
@@ -924,6 +928,72 @@ t_every_host_reject()
     pass $T
 }
 
+# an mbd restart keeps the ranks: rank 1 finished before it, the job
+# still ends DONE, not back to pending as a lost host. bhist names the
+# ranks
+t_every_host_mbd_restart()
+{
+    local T=every_host_mbd_restart
+    every_write
+    local j=$(submit -m worker1,worker2 --every-host $QA/every.sh none 9604 1)
+    wait_state $j RUN 20 || { fail $T "no RUN: $(jstate $j)"; return; }
+    wait_log "job=$j rank=1 host=worker2 finished" 15 ||
+        { fail $T "rank 1 did not finish"; return; }
+    mbd_stop
+    mbd_start
+    wait_host worker1 ok 20 && wait_host worker2 ok 20 ||
+        { fail $T "hosts not back"; return; }
+    [ "$(jstate $j)" = RUN ] || { fail $T "not RUN after restart: $(jstate $j)"; return; }
+    pkill -u "$U" -f "sleep 9604\$"
+    wait_state $j EXIT 20 || { fail $T "no EXIT: $(jstate $j)"; return; }
+    mlog | grep -q "job=$j all 2 hosts done, back to pending" &&
+        { fail $T "requeued as lost"; return; }
+    local h=$(as_user bhist -l $j)
+    echo "$h" | grep -q "Forked  rank 0 on worker1" &&
+    echo "$h" | grep -q "Forked  rank 1 on worker2" &&
+    echo "$h" | grep -q "Host done  rank 1 on worker2 done" ||
+        { fail $T "bhist ranks: $h"; return; }
+    pass $T
+}
+
+# an sbd down during a job on every host: the job is UNKNOWN, back to
+# RUN when the sbd is back, then DONE
+t_every_host_sbd_down()
+{
+    local T=every_host_sbd_down
+    every_write
+    local j=$(submit -m worker1,worker2 --every-host $QA/every.sh none 8)
+    wait_state $j RUN 20 || { fail $T "no RUN: $(jstate $j)"; return; }
+    sbd_stop worker2
+    wait_state $j UNKNOWN 15 || { fail $T "no UNKNOWN: $(jstate $j)"; return; }
+    sbd_start worker2
+    wait_host worker2 ok 20 || { fail $T "worker2 not back"; return; }
+    wait_state $j DONE 30 || { fail $T "no DONE: $(jstate $j)"; return; }
+    pass $T
+}
+
+# an sbd down, then bkill -s 9: EXIT at once, the copy on worker1
+# killed, the copy on worker2 killed when its sbd registers again
+t_every_host_sbd_down_kill9()
+{
+    local T=every_host_sbd_down_kill9
+    every_write
+    local j=$(submit -m worker1,worker2 --every-host $QA/every.sh none 9605)
+    wait_state $j RUN 20 || { fail $T "no RUN: $(jstate $j)"; return; }
+    sbd_stop worker2
+    wait_state $j UNKNOWN 15 || { fail $T "no UNKNOWN: $(jstate $j)"; return; }
+    as_user bkill -s 9 $j >/dev/null
+    [ "$(jstate $j)" = EXIT ] || { fail $T "not EXIT at once: $(jstate $j)"; return; }
+    sleep 3
+    [ "$(pgrep -u "$U" -f "sleep 9605\$" | wc -l)" = 1 ] ||
+        { fail $T "not one copy left while worker2 is down"; return; }
+    sbd_start worker2
+    wait_host worker2 ok 20 || { fail $T "worker2 not back"; return; }
+    sleep 5
+    alive 9605 && { fail $T "copy on worker2 alive"; return; }
+    pass $T
+}
+
 # --machines keeps the order: worker2 first is rank 0 and the head,
 # LL_NCPUS the cpus per host. A host listed twice is refused
 t_machines_order()
@@ -991,7 +1061,8 @@ for t in ${SIMQA_ONLY:-t_kill9_running t_kill9_disp t_kill9_all \
          t_setsid_kill9 t_linger_sbd_restart t_no_children \
          t_terminate_setsid t_every_host_done t_every_host_fail \
          t_every_host_bkill t_every_host_reject t_machines_order \
-         t_counters}; do
+         t_every_host_mbd_restart t_every_host_sbd_down \
+         t_every_host_sbd_down_kill9 t_counters}; do
     settle
     echo "START: ${t#t_} $(date +%T)"
     $t

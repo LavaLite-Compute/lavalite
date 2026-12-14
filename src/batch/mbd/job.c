@@ -551,6 +551,7 @@ static void mbd_job_reject_dispatch(struct job_data *job)
            chan_addr_str(sbd_chan));
 
     host_taint(h, job->job_id);
+    job_rank_done(job, 0, RANK_END_REJECT, 0, NULL);
     job_requeue(job);
 
     LL_INFO("job=%ld returned to pending after sbd reject from=%s",
@@ -630,7 +631,7 @@ int job_hosts_connected(const struct job_data *job)
     }
 
     for (int i = 0; i < job->run_nhosts; i++) {
-        if (job->rank_done[i])
+        if (job->ranks[i].end != RANK_END_NONE)
             continue;
         if (job->run_hosts[i]->sbd_chan < 0)
             return 0;
@@ -1348,7 +1349,11 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
         /* sbd owns the endpoint, mbd records it with the pid
          */
         service_job_running(job, host, r.ext_port);
-        event_job_fork(job);
+        /* the job on its one host is rank 0 */
+        job->ranks[0].pid = job->pid;
+        job->ranks[0].fork_time = job->fork_time;
+        job->ranks_forked = 1;
+        event_job_rank_fork(job, 0);
     }
 
     job_reply_ack(host, r.job_id);
@@ -1514,6 +1519,11 @@ void mbd_job_finish(struct mbd_host *n, XDR *xdrs)
     }
 
     if (duplicate == 0) {
+        /* rank 0 first, then the job */
+        enum rank_end end = RANK_END_DONE;
+        if (f.state != 0)
+            end = RANK_END_EXIT;
+        job_rank_done(job, 0, end, f.exit_status, &f);
         job->exit_status = f.exit_status;
         job_end(job, f.state, &f);
     }
