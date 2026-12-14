@@ -176,7 +176,7 @@ static struct job_data *job_alloc(struct wire_job_submit *ws, int *err)
 
     job->run_hosts = calloc(job->res.num_hosts, sizeof(struct mbd_host *));
     if (job->run_hosts == NULL) {
-        LL_ERR("calloc failed");
+        LL_ERR("job=%ld calloc run_hosts failed", job->job_id);
         free(job);
         *err = ENOMEM;
         return NULL;
@@ -1388,8 +1388,9 @@ void job_end(struct job_data *job, int failed,
         LL_ERR("job=%ld failed job_write_usage", job->job_id);
     }
 
-    LL_DEBUG("queue=%s num_pend=%d num_run=%d num_susp=%d", job->queue->name,
-             job->queue->num_pend, job->queue->num_run, job->queue->num_susp);
+    LL_DEBUG("job=%ld queue=%s num_pend=%d num_run=%d num_susp=%d",
+             job->job_id, job->queue->name, job->queue->num_pend,
+             job->queue->num_run, job->queue->num_susp);
 
     // debug code
     mbd_assert_counters();
@@ -1910,8 +1911,8 @@ static int stop_pending_job(struct job_data *job, const struct wire_job_sig *ws)
 
     job->queue->num_pend--;
     job->queue->num_held++;
-    LL_DEBUG("queue=%s num_pend=%d num_run=%d num_susp=%d num_held=%d",
-             job->queue->name, job->queue->num_pend, job->queue->num_run,
+    LL_DEBUG("job=%ld queue=%s num_pend=%d num_run=%d num_susp=%d num_held=%d",
+             job->job_id, job->queue->name, job->queue->num_pend, job->queue->num_run,
              job->queue->num_susp, job->queue->num_held);
 
     return MBD_OK;
@@ -1931,8 +1932,8 @@ static int resume_pending_job(struct job_data *job,
 
     job->queue->num_held--;
     job->queue->num_pend++;
-    LL_DEBUG("queue=%s num_pend=%d num_run=%d num_susp=%d num_held=%d",
-             job->queue->name, job->queue->num_pend, job->queue->num_run,
+    LL_DEBUG("job=%ld queue=%s num_pend=%d num_run=%d num_susp=%d num_held=%d",
+             job->job_id, job->queue->name, job->queue->num_pend, job->queue->num_run,
              job->queue->num_susp, job->queue->num_held);
 
     return MBD_OK;

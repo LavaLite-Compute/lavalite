@@ -698,13 +698,13 @@ static struct job_data *replay_alloc(const struct log_job_new *e)
     // job owned storage for hosts pointers
     job->run_hosts = calloc(job->res.num_hosts, sizeof(struct mbd_host *));
     if (job->run_hosts == NULL) {
-        LL_ERR("calloc run_hosts with num_hosts=%d failed", job->res.num_hosts);
+        LL_ERR("job=%ld calloc run_hosts with num_hosts=%d failed",
+               job->job_id, job->res.num_hosts);
         job->res.num_hosts = 0;
         job_free(job);
         return NULL;
     }
     if (job_ranks_alloc(job) < 0) {
-        LL_ERR("calloc ranks with num_hosts=%d failed", job->res.num_hosts);
         job_free(job);
         return NULL;
     }

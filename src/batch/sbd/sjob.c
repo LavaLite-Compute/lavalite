@@ -28,7 +28,7 @@ static struct sbd_job *sbd_job_create(const struct wire_job_start *ws)
 {
     struct sbd_job *job = calloc(1, sizeof(struct sbd_job));
     if (job == NULL) {
-        LL_ERR("calloc sbd_job failed");
+        LL_ERR("job=%ld calloc sbd_job failed", ws->job_id);
         return NULL;
     }
 
@@ -289,7 +289,7 @@ static int set_user_id(const struct sbd_job *job)
 static int cd_work_dir(const struct sbd_job *job)
 {
     // Attempt to enter the decoded execution working directory
-    LL_INFO("job %ld: entering work directory %s", job->job_id, job->user_cwd);
+    LL_INFO("job=%ld entering work directory %s", job->job_id, job->user_cwd);
 
     if (chdir(job->user_cwd) < 0) {
         // Primary cwd failed fall back to /tmp
@@ -680,17 +680,18 @@ static int make_job_dir(struct sbd_job *job)
     }
 
     if (mkdir(job_dir, 0700) < 0 && errno != EEXIST) {
-        LL_ERR("job mkdir(%s) failed", job_dir);
+        LL_ERR("job=%ld mkdir(%s) failed", job->job_id, job_dir);
         return -1;
     }
 
     if (chmod(job_dir, 0700) < 0) {
-        LL_ERR("job chmod(%s) failed", job_dir);
+        LL_ERR("job=%ld chmod(%s) failed", job->job_id, job_dir);
         return -1;
     }
 
     if (chown(job_dir, job->uid, job->gid) < 0) {
-        LL_ERR("chown to uid %d of %s failed", job->uid, job_dir);
+        LL_ERR("job=%ld chown to uid=%d of %s failed", job->job_id, job->uid,
+               job_dir);
         return -1;
     }
 
@@ -889,43 +890,45 @@ int sbd_job_script_write(struct sbd_job *job,
 
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd < 0) {
-        LL_ERR("open %s failed: %m", tmp);
+        LL_ERR("job=%ld open %s failed: %m", job->job_id, tmp);
         return -1;
     }
 
     if (write_all(fd, script->data, (size_t) script->len) < 0) {
-        LL_ERR("write %s failed: %m", tmp);
+        LL_ERR("job=%ld write %s failed: %m", job->job_id, tmp);
         close(fd);
         unlink(tmp);
         return -1;
     }
 
     if (fsync(fd) < 0) {
-        LL_ERR("fsync %s failed: %m", tmp);
+        LL_ERR("job=%ld fsync %s failed: %m", job->job_id, tmp);
         close(fd);
         unlink(tmp);
         return -1;
     }
 
     if (close(fd) < 0) {
+        LL_ERR("job=%ld close %s failed: %m", job->job_id, tmp);
         unlink(tmp);
         return -1;
     }
 
     if (chmod(tmp, 0700) < 0) {
-        LL_ERR("chmod %s failed: %m", tmp);
+        LL_ERR("job=%ld chmod %s failed: %m", job->job_id, tmp);
         unlink(tmp);
         return -1;
     }
 
     if (chown(tmp, job->uid, job->gid) < 0) {
-        LL_ERR("chown uid=%d %s failed: %m", job->uid, tmp);
+        LL_ERR("job=%ld chown uid=%d %s failed: %m", job->job_id, job->uid,
+               tmp);
         unlink(tmp);
         return -1;
     }
 
     if (rename(tmp, path) < 0) {
-        LL_ERR("rename %s -> %s failed: %m", tmp, path);
+        LL_ERR("job=%ld rename %s -> %s failed: %m", job->job_id, tmp, path);
         unlink(tmp);
         return -1;
     }
