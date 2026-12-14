@@ -28,11 +28,11 @@ and an endpoint added.
 
 LavaLite consists of two daemons:
 
-**mbd** (master batch daemon)
-:   Runs on the master host. Manages the job queue, scheduling, and
+**mbd**
+:   Runs on the mbd host. Manages the job queue, scheduling, and
     cluster state. All client commands connect to **mbd**.
 
-**sbd** (slave batch daemon)
+**sbd**
 :   Runs on each execution host. Receives jobs from **mbd**, forks and
     executes job scripts, enforces resource limits via cgroup v2, and
     reports completion back to **mbd**.
@@ -185,7 +185,7 @@ Install the service units:
     cp lavalite-sbd.service /etc/systemd/system/
     systemctl daemon-reload
 
-Enable and start on the master host:
+Enable and start on the mbd host:
 
     systemctl enable --now lavalite-mbd
 
@@ -210,17 +210,17 @@ initiates the connection to **mbd** at startup and reconnects on failure.
 
 # FIRST-TIME SETUP CHECKLIST
 
-1. Create the lavalite system user on the master host.
+1. Create the lavalite system user on the mbd host.
 2. Install LavaLite under **/opt/lavalite-**_version_.
 3. Write **ll.conf**, **llb.queues**, and **llb.hosts**.
 4. Generate **ll.auth.key** and **ll.daemon.key**, run
    **post-install.sh**.
-5. Install and enable **lavalite-mbd.service** on the master host.
+5. Install and enable **lavalite-mbd.service** on the mbd host.
 6. Copy **ll.conf**, **ll.auth.key** and **ll.daemon.key** to each
    execution host; **ll.conf** and **ll.auth.key** only to submission
    hosts. Run **post-install.sh** on each.
 7. Install and enable **lavalite-sbd.service** on each execution host.
-8. Verify with **bhosts** and **bqueues** from the master host.
+8. Verify with **bhosts** and **bqueues** from the mbd host.
 
 # FILES
 

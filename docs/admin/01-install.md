@@ -385,7 +385,7 @@ etc/
 └── ll.daemon.key   (hosts running mbd or sbd only)
 ```
 
-### Master State
+### mbd State
 
 ```text
 var/state/mbd/
@@ -520,7 +520,7 @@ cp /opt/lavalite-<version>/lib/systemd/lavalite-*.service \
 systemctl daemon-reload
 ```
 
-Enable `mbd` on the master host:
+Enable `mbd` on the mbd host:
 
 ```sh
 systemctl enable --now lavalite-mbd

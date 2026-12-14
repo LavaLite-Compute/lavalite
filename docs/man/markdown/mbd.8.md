@@ -8,7 +8,7 @@ date: 2026
 
 # NAME
 
-mbd - LavaLite master batch daemon
+mbd - LavaLite scheduler daemon
 
 # SYNOPSIS
 
@@ -18,13 +18,13 @@ mbd - LavaLite master batch daemon
 
 # DESCRIPTION
 
-**mbd** is the master batch daemon. It is the central scheduler and
+**mbd** is the central scheduler and
 resource manager for the LavaLite cluster. It maintains the job queue,
 dispatches jobs to execution hosts, tracks job state, and manages host
 and queue configuration. Scheduler state is reconstructed from durable
 events during startup.
 
-**mbd** must run on the master host. It reads configuration from
+**mbd** must run on the mbd host, **LL_MBD_HOST** of **ll.conf**. It reads configuration from
 **ll.conf**, **llb.queues**, and **llb.hosts** at startup.
 
 # OPTIONS

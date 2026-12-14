@@ -79,7 +79,7 @@ LavaLite consists of two daemons, a client API, and command-line
 tools. `mbd` is the central scheduler; `sbd` runs on each execution
 host.
 
-### mbd (master batch daemon)
+### mbd
 
 `mbd` runs on a single management host.
 
@@ -92,7 +92,7 @@ Responsibilities:
 - Event logging
 - State recovery
 
-### sbd (slave batch daemon)
+### sbd
 
 `sbd` runs on every execution host.
 

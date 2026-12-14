@@ -25,7 +25,7 @@ Root on a node is outside the invariant and is not tested.
 - `etc/post-install.sh` run as root after `make install`.
 - Two normal users, here `alice` and `bob`, not in the mbd group.
 - At least one execution host, here `worker1`.
-- Root on the master and on `worker1`, to change files and restart
+- Root on the mbd host and on `worker1`, to change files and restart
   daemons.
 
 Keep a copy of both keys before the tests that change them:
@@ -237,7 +237,7 @@ fails with the reason, it does not hang or crash.
 
 #### Commands
 
-As root on the master:
+As root on the mbd host:
 
 ```sh
 systemctl stop lavalite-mbd
@@ -278,7 +278,7 @@ head -c 32 /dev/urandom > $LL_CONF_DIR/ll.daemon.key
 systemctl start lavalite-sbd
 ```
 
-On the master:
+On the mbd host:
 
 ```sh
 bhosts worker1
@@ -345,7 +345,7 @@ su alice -c bqueues
 chronyc makestep || systemctl start chronyd
 ```
 
-On the master:
+On the mbd host:
 
 ```sh
 grep 'failed validate' /opt/lavalite-<version>/var/log/mbd.log.* | tail -1

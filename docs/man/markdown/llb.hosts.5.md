@@ -43,7 +43,7 @@ For hosts without GPUs, use **-** for both **GPU_MODEL** and
 
 **HOST_NAME**
 :   Hostname as returned by **hostname**(1). Must be reachable from
-    the master host.
+    the mbd host.
 
 **CPU**
 :   Number of CPU cores available for scheduling, and the sole

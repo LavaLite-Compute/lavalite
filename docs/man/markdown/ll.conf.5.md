@@ -74,7 +74,7 @@ Lines starting with **#** are comments. Blank lines are ignored.
 :   TCP port for **mbd**.
 
 **LL_MBD_HOST**
-:   Hostname of the master host running **mbd**.
+:   Hostname of the host running **mbd**.
 
 **LL_MBD_USER**
 :   User account under which **mbd** runs.
@@ -130,7 +130,7 @@ Lines starting with **#** are comments. Blank lines are ignored.
     LL_LOG_DIR=/opt/lavalite-2.0.0/var/log
     LL_LOG_MASK=LOG_WARNING
     LL_MBD_PORT=33124
-    LL_MBD_HOST=master01
+    LL_MBD_HOST=mbd01
     LL_MBD_USER=lavalite
     LL_SBD_JOB_FINISH_RETAIN=100
     LL_MBD_JOB_FINISH_THRESHOLD=1000
