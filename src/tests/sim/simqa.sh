@@ -994,6 +994,35 @@ t_every_host_sbd_down_kill9()
     pass $T
 }
 
+# a plain bkill on a job on every host whose ranks trap TERM: rank 0
+# ends after 1 second, rank 1 after 4. mbd does not kill rank 1 when
+# rank 0 exits: both handlers finish, no ending
+t_every_host_bkill_trap()
+{
+    local T=every_host_bkill_trap
+    mkdir -p $QA/every; chmod 777 $QA/every
+    cat > $QA/every_trap.sh <<END
+#!/bin/sh
+trap 'sleep \$((1 + LL_HOST_RANK * 3)); touch $QA/every/\$LL_JOBID.trap.\$LL_HOST_RANK; exit 3' TERM
+sleep 9606 &
+wait
+END
+    chmod 755 $QA/every_trap.sh
+    local j=$(submit -m worker1,worker2 --every-host $QA/every_trap.sh)
+    wait_state $j RUN 20 || { fail $T "no RUN: $(jstate $j)"; return; }
+    sleep 1
+    as_user bkill $j >/dev/null
+    wait_state $j EXIT 20 || { fail $T "no EXIT: $(jstate $j)"; return; }
+    [ -f $QA/every/$j.trap.0 ] && [ -f $QA/every/$j.trap.1 ] ||
+        { fail $T "a TERM handler did not finish, see $QA/every"; return; }
+    mlog | grep -q "job=$j ending=" &&
+        { fail $T "mbd ended the job, see $QA"; return; }
+    mlog | grep -q "job=$j rank=0 exited, told to end, no kill" ||
+        { fail $T "no told to end, see $QA"; return; }
+    pkill -u "$U" -f "sleep 9606\$"
+    pass $T
+}
+
 # --machines keeps the order: worker2 first is rank 0 and the head,
 # LL_NCPUS the cpus per host. A host listed twice is refused
 t_machines_order()
@@ -1062,7 +1091,7 @@ for t in ${SIMQA_ONLY:-t_kill9_running t_kill9_disp t_kill9_all \
          t_terminate_setsid t_every_host_done t_every_host_fail \
          t_every_host_bkill t_every_host_reject t_machines_order \
          t_every_host_mbd_restart t_every_host_sbd_down \
-         t_every_host_sbd_down_kill9 t_counters}; do
+         t_every_host_sbd_down_kill9 t_every_host_bkill_trap t_counters}; do
     settle
     echo "START: ${t#t_} $(date +%T)"
     $t

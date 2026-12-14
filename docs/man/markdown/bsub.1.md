@@ -86,7 +86,8 @@ desktop session or display server are not propagated.
     and with **--gpus** its own **CUDA_VISIBLE_DEVICES**. All or
     nothing: the job is **RUN** once every host started it, **DONE**
     if every copy exits 0. When a copy exits non-zero the others are
-    killed and the job is **EXIT**; when a host rejects the job the
+    killed and the job is **EXIT**, unless the job was told to end by
+    **bkill**, its run limit or **--terminate**; when a host rejects the job the
     others are killed and the job goes back to **PEND**. While
     **mbd** waits for every host to report, **bjobs** shows
     **ENDING**.

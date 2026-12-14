@@ -585,7 +585,10 @@ nothing:
 - It is `RUN` once every host started its copy, `DISP` until then.
 - It is `DONE` when every copy exited 0.
 - When a copy exits non-zero, `mbd` kills the others and the job is
-  `EXIT`, with the exit status of that copy.
+  `EXIT`, with the exit status of that copy. Not when the job was
+  told to end: after `bkill`, the run limit, or its `--terminate`
+  time, every copy ends its own way, a copy that traps the signal to
+  shut down cleanly is not killed because another one ended first.
 - When a host rejects the job, `mbd` kills the copies already
   started and the job goes back to `PEND`.
 - `bkill` signals every copy.

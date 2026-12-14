@@ -1029,6 +1029,10 @@ static void replay_job_rank_finish(const struct event_rec *rec)
     r->usage.swap_mb = e.swap_mb;
     r->usage.cpu_time = e.cpu_time;
 
+    /* the first host that failed gives the exit status of the job */
+    if (e.end == RANK_END_EXIT && job->exit_status == 0)
+        job->exit_status = e.exit_status;
+
     job->usage.cpu_time += e.cpu_time;
     if (e.mem_mb > job->usage.mem_mb)
         job->usage.mem_mb = e.mem_mb;
@@ -1418,6 +1422,8 @@ static void replay_job_pend(const struct event_rec *rec)
     job->dispatch_time = 0;
     job->pid_wait_time = 0;
     job->end_time = 0;
+    /* told to end was for that run, as job_requeue() */
+    job->flags &= ~JOB_FLAG_TOLD_TO_END;
     job->exit_status = 0;
     job->state = JOB_PENDING;
     job->run_nhosts = 0;
@@ -1626,13 +1632,31 @@ static void compact_write_job_ranks(FILE *fp, const struct job_data *job)
             mbd_die(MBD_EXIT_EVENTS);
     }
 
-    for (int i = 0; i < job->run_nhosts; i++) {
-        if (job->ranks[i].end == RANK_END_NONE)
-            continue;
+    /* the finishes in the order they came, replay takes the exit
+     * status of the job from the first host that failed */
+    time_t last = 0;
+    int last_rank = -1;
+    for (;;) {
+        int next = -1;
+        for (int i = 0; i < job->run_nhosts; i++) {
+            const struct job_rank *r = &job->ranks[i];
+            if (r->end == RANK_END_NONE)
+                continue;
+            if (r->end_time < last)
+                continue;
+            if (r->end_time == last && i <= last_rank)
+                continue;
+            if (next < 0 || r->end_time < job->ranks[next].end_time)
+                next = i;
+        }
+        if (next < 0)
+            break;
         struct log_job_rank_finish e;
-        rank_finish_rec(job, i, &e);
+        rank_finish_rec(job, next, &e);
         if (log_write_job_rank_finish(fp, &e) < 0)
             mbd_die(MBD_EXIT_EVENTS);
+        last = job->ranks[next].end_time;
+        last_rank = next;
     }
 
     if (job->ending != END_NONE) {

@@ -79,6 +79,8 @@ enum host_stat {
 #define JOB_FLAG_SERVICE 0x08
 #define JOB_FLAG_RELOCATABLE 0x10 /* may be redispatched after it finishes */
 #define JOB_FLAG_EVERY_HOST 0x20  /* the job script runs on every host */
+#define JOB_FLAG_TOLD_TO_END 0x40 /* sent a signal that ends it, see
+                                   * every_host_signal() */
 
 struct job_submit {
     char *name;          /* --name        */
