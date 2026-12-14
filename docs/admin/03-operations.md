@@ -155,16 +155,16 @@ After restart:
 - Job state is resynchronized with `mbd`.
 - Dispatch resumes normally.
 
-At startup `sbd` compares the job cgroups under `LL_CGROUP_ROOT` with
+At startup `sbd` compares the job cgroups under `LL_CGROUP_ROOT/<host>` with
 the jobs it has recorded. A job is its cgroup: a `job_<id>` cgroup
 with no job record is a job `sbd` lost, for example because `sbd` was
 killed between starting the job and recording it. `sbd` logs each one
 with its processes and leaves it as it is:
 
 ```text
-job=42 cgroup /sys/fs/cgroup/lavalite/job_42 has no job record, populated=1, left as is
+job=42 cgroup /sys/fs/cgroup/lavalite-2.0.1/node01/job_42 has no job record, populated=1, left as is
 job=42 lost cgroup pid=12345
-cgroup scan base=/sys/fs/cgroup/lavalite lost=1
+cgroup scan base=/sys/fs/cgroup/lavalite-2.0.1/node01 lost=1
 ```
 
 `populated=1` means processes still run in it, `populated=0` that it is

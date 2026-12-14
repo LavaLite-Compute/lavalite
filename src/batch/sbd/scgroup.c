@@ -5,7 +5,9 @@
  * cgroup v2 support for sbd job resource enforcement.
  *
  * Hierarchy:
- *   /sys/fs/cgroup/lavalite/          <- fixed base, created by sbd at init
+ *   /sys/fs/cgroup/lavalite-<version>/  <- LL_CGROUP_ROOT, shared by the
+ *       cgroup.subtree_control            sbds of this host, "+memory +cpu"
+ *     <host>/                       <- cg_base, this sbd, created at init
  *       cgroup.subtree_control        <- we write "+memory +cpu" here
  *       job_123/
  *           cgroup.procs              <- parent and child write the job
@@ -20,8 +22,10 @@
  *       job_124/
  *           ...
  *
- * The base path defaults to /sys/fs/cgroup/lavalite and can be overridden
- * via LL_CGROUP_ROOT in ll.conf. A fixed path is used instead of
+ * The root defaults to /sys/fs/cgroup/lavalite-<version> and can be
+ * overridden via LL_CGROUP_ROOT in ll.conf, the host is always added,
+ * see sbd_host_name(): the sim name in sim mode. A fixed path is used
+ * instead of
  * /proc/self/cgroup so that sbd works correctly whether launched from
  * a terminal or via systemd -- terminal sessions place sbd inside a
  * transient leaf cgroup where sub-cgroup creation fails.
@@ -48,8 +52,12 @@
  * cg_base is set once by cgroup_init() to a fixed path that does not
  * depend on how sbd was launched. Works from terminal and systemd alike.
  *
- * Default: /sys/fs/cgroup/lavalite
- * Override: LL_CGROUP_ROOT in ll.conf
+ * cg_base: LL_CGROUP_ROOT/<host>, as the state dir is
+ * LL_STATE_DIR/sbd/<host>, see sbd_host_name(). Every sbd owns its
+ * subtree: sims on one box, versions on one host, never share a
+ * job_<id>.
+ *
+ * Default LL_CGROUP_ROOT: /sys/fs/cgroup/lavalite-<version>
  */
 #define CG_BASE_MAX LL_BUFSIZ_4K /* fits any realistic cgroup path */
 #define CG_PATH_MAX LL_BUFSIZ_8K /* base + job suffix */
@@ -123,6 +131,26 @@ static int cg_read_cpu_usec(const char *path, uint64_t *usec)
     return -1;
 }
 
+/* create a cgroup if it does not exist and enable memory and cpu for
+ * its children */
+static int cg_mkdir_enable(const char *dir)
+{
+    if (mkdir(dir, 0755) < 0 && errno != EEXIST) {
+        LL_ERR("cgroup mkdir(%s) failed: %m", dir);
+        return -1;
+    }
+
+    char knob[CG_PATH_MAX];
+    snprintf(knob, sizeof(knob), "%s/cgroup.subtree_control", dir);
+
+    if (cg_write(knob, "+memory +cpu") < 0) {
+        LL_ERR("cgroup enable controllers failed path=%s", dir);
+        return -1;
+    }
+
+    return 0;
+}
+
 int cgroup_init(void)
 {
     /*
@@ -136,25 +164,24 @@ int cgroup_init(void)
      */
     const char *root = ll_params[LL_CGROUP_ROOT].val;
 
-    int n = snprintf(cg_base, sizeof(cg_base), "%s", root);
+    char host[MAXHOSTNAMELEN];
+    if (sbd_host_name(host, sizeof(host)) < 0)
+        return -1;
+
+    int n = snprintf(cg_base, sizeof(cg_base), "%s/%s", root, host);
     if (n <= 0 || n >= (int) sizeof(cg_base)) {
         LL_ERR("cgroup: LL_CGROUP_ROOT path too long");
         return -1;
     }
 
-    /* create the base cgroup if it does not exist */
-    if (mkdir(cg_base, 0755) < 0 && errno != EEXIST) {
-        LL_ERR("cgroup mkdir(%s) failed: %m", cg_base);
+    /* the root, shared by the sbds on this host, then our own subtree.
+     * Each level hands memory and cpu down to its children, or the
+     * job_<id> cgroups get no controllers */
+    if (cg_mkdir_enable(root) < 0)
         return -1;
-    }
 
-    char knob[CG_PATH_MAX];
-    snprintf(knob, sizeof(knob), "%s/cgroup.subtree_control", cg_base);
-
-    if (cg_write(knob, "+memory +cpu") < 0) {
-        LL_ERR("cgroup enable controllers failed path=%s", cg_base);
+    if (cg_mkdir_enable(cg_base) < 0)
         return -1;
-    }
 
     LL_INFO("cgroup init ok base=%s", cg_base);
     return 0;

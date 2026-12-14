@@ -51,6 +51,14 @@ Lines starting with **#** are comments. Blank lines are ignored.
 **LL_LOG_DIR**
 :   Directory for daemon log files.
 
+**LL_CGROUP_ROOT**
+:   cgroup v2 directory under which **sbd** creates the job cgroups.
+    Default **/sys/fs/cgroup/lavalite-**_version_, one root per
+    installed version. Every **sbd** adds its host name, the sim name
+    for a sim, and creates **job\_**_jobid_ under it, as it keeps its
+    state under **LL_STATE_DIR/sbd/**_host_: two versions, or several
+    sims, on one host never share a job cgroup.
+
 ## Logging
 
 **LL_LOG_MASK**

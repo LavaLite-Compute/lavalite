@@ -31,8 +31,8 @@ P=${SIMQA_PORT:-43124}
 QA=$(mktemp -d /tmp/simqa.XXXXXX)
 CONF=$QA/conf
 # own cgroup root: the sim job ids start at 1, under the default
-# /sys/fs/cgroup/lavalite they would share the job_<id> of an installed
-# sbd on this box
+# /sys/fs/cgroup/lavalite-<version> they would share the job_<id> of an
+# installed sbd on this box. Each sim has its own subtree, $CG/<sim>
 CG=/sys/fs/cgroup/simqa
 PASS=0
 FAIL=0
@@ -171,11 +171,14 @@ cg_clean()
 {
     local d
     [ -d $CG ] || return 0
-    for d in $CG/job_*; do
+    for d in $CG/*/job_*; do
         [ -d "$d" ] && echo 1 > $d/cgroup.kill 2>/dev/null
     done
     sleep 1
-    for d in $CG/job_*; do
+    for d in $CG/*/job_*; do
+        [ -d "$d" ] && rmdir "$d" 2>/dev/null
+    done
+    for d in $CG/*; do
         [ -d "$d" ] && rmdir "$d" 2>/dev/null
     done
     rmdir $CG 2>/dev/null
@@ -745,10 +748,10 @@ t_setsid_signals()
 
     as_user bkill -s stop $j >/dev/null
     wait_state $j SUSP 10 || { fail $T "no SUSP, state=$(jstate $j)"; return; }
-    grep -q "frozen 1" $CG/job_$j/cgroup.events || { fail $T "cgroup not frozen"; return; }
+    grep -q "frozen 1" $CG/worker1/job_$j/cgroup.events || { fail $T "cgroup not frozen"; return; }
     as_user bkill -s cont $j >/dev/null
     wait_state $j RUN 10 || { fail $T "no RUN after cont, state=$(jstate $j)"; return; }
-    grep -q "frozen 0" $CG/job_$j/cgroup.events || { fail $T "cgroup still frozen"; return; }
+    grep -q "frozen 0" $CG/worker1/job_$j/cgroup.events || { fail $T "cgroup still frozen"; return; }
 
     # term reaches the setsid sleep, the script was reaped with 0: the
     # signal becomes the exit status
@@ -770,7 +773,7 @@ t_setsid_kill9()
     [ "$(jstate $j)" = EXIT ] || { fail $T "not EXIT at once, state=$(jstate $j)"; return; }
     wait_log "job=$j finish_acked and freed" 15 worker1 || { fail $T "sbd did not free"; return; }
     alive 9502 && { fail $T "setsid sleep alive"; return; }
-    [ -d $CG/job_$j ] && fail $T "cgroup job_$j left" || pass $T
+    [ -d $CG/worker1/job_$j ] && fail $T "cgroup job_$j left" || pass $T
 }
 
 t_linger_sbd_restart()

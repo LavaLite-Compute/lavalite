@@ -15,7 +15,8 @@ running cluster and does not touch an installed one.
 - `SIMQA_HOST` itself is in the configuration with no `sbd`: it stays
   `unavail`, some scenarios submit to it on purpose.
 - The job cgroups go under their own root, `/sys/fs/cgroup/simqa`,
-  not the default `/sys/fs/cgroup/lavalite`.
+  not the default `/sys/fs/cgroup/lavalite-<version>`, each sim in its
+  own subtree, `/sys/fs/cgroup/simqa/worker1/job_<id>`.
 
 ## Next to an installed cluster
 
@@ -122,7 +123,7 @@ and its path printed (`kept /tmp/simqa.XXXXXX`). It has:
 
 The job cgroups are kept too (`kept /sys/fs/cgroup/simqa`), with the
 processes still in them: `cgroup.procs`, `cgroup.events`, the memory
-and CPU files of each `job_<id>`. The next run kills what is left
+and CPU files of each `<sim>/job_<id>`. The next run kills what is left
 there and removes them before it starts.
 
 The `FAIL` line says what was expected. Search the logs for the job

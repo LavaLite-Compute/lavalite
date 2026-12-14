@@ -101,20 +101,34 @@ static int tmp_state_file_path(char *buf, size_t bufsz, int64_t job_id)
     return make_path(buf, bufsz, "%s/%ld/tmp.state", sbd_state_dir, job_id);
 }
 
+/* The name this sbd owns its subtrees by: the sim name in sim mode,
+ * else the host name. The state dir and the cgroup tree use it, so
+ * several sims on one box never share a job. */
+int sbd_host_name(char *buf, size_t bufsz)
+{
+    if (sim_name[0] != 0) {
+        ll_strlcpy(buf, sim_name, bufsz);
+        return 0;
+    }
+
+    if (gethostname(buf, bufsz) < 0) {
+        LL_ERR("gethostname failed");
+        return -1;
+    }
+    buf[bufsz - 1] = 0;
+    return 0;
+}
+
 static int build_sbd_root_dir(char *buf, size_t bufsz)
 {
     char hostname[MAXHOSTNAMELEN];
 
-    if (sim_name[0] != 0)
-        return make_path(buf, bufsz, "%s/sbd/%s", ll_params[LL_STATE_DIR].val,
-                         sim_name);
-
-    if (gethostname(hostname, sizeof(hostname)) < 0) {
-        LL_ERR("gethostname failed");
+    if (sbd_host_name(hostname, sizeof(hostname)) < 0)
         return -1;
-    }
-    return make_path(buf, bufsz, "%s/sbd/%s", ll_params[LL_STATE_DIR].val,
-                     hostname);
+
+    int cc = make_path(buf, bufsz, "%s/sbd/%s", ll_params[LL_STATE_DIR].val,
+                       hostname);
+    return cc;
 }
 
 int sbd_storage_init(void)

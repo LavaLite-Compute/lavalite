@@ -28,13 +28,16 @@ Verify the job lifecycle rule:
 - A directory visible on the execution host for the job scripts below,
   for example `$HOME/lt`.
 
-The job cgroup is `LL_CGROUP_ROOT/job_<jobid>`, default
-`/sys/fs/cgroup/lavalite/job_<jobid>`. Its `cgroup.events` shows what
-`sbd` sees:
+The job cgroup is `LL_CGROUP_ROOT/<host>/job_<jobid>`, default
+`/sys/fs/cgroup/lavalite-<version>/<host>/job_<jobid>`, `<host>` the
+execution host, the sim name for a sim. Below, `$CG` is
+`LL_CGROUP_ROOT/<host>`, for example
+`CG=/sys/fs/cgroup/lavalite-2.0.1/$(hostname)`. Its `cgroup.events`
+shows what `sbd` sees:
 
 ```sh
-cat /sys/fs/cgroup/lavalite/job_<jobid>/cgroup.events
-cat /sys/fs/cgroup/lavalite/job_<jobid>/cgroup.procs
+cat $CG/job_<jobid>/cgroup.events
+cat $CG/job_<jobid>/cgroup.procs
 ```
 
 `populated 1` the job is alive, `populated 0` it can finish.
@@ -96,7 +99,7 @@ bjobs <jobid>
 On the execution host:
 
 ```sh
-cat /sys/fs/cgroup/lavalite/job_<jobid>/cgroup.events
+cat $CG/job_<jobid>/cgroup.events
 ```
 
 Wait about 60 seconds.
@@ -133,7 +136,7 @@ bjobs <jobid>
 On the execution host:
 
 ```sh
-cat /sys/fs/cgroup/lavalite/job_<jobid>/cgroup.procs
+cat $CG/job_<jobid>/cgroup.procs
 ps -o pid,pgid,sid,cmd -p <pid from cgroup.procs>
 ```
 
@@ -166,7 +169,7 @@ bjobs <jobid>
 On the execution host:
 
 ```sh
-cat /sys/fs/cgroup/lavalite/job_<jobid>/cgroup.events
+cat $CG/job_<jobid>/cgroup.events
 ps -o pid,stat,cmd -p <sleep pid>
 ```
 
@@ -243,7 +246,7 @@ On the execution host:
 
 ```sh
 pgrep -f 'sleep 3600'
-ls /sys/fs/cgroup/lavalite/ | grep job_<jobid>
+ls $CG/ | grep job_<jobid>
 ```
 
 ### Expected Result
@@ -373,8 +376,8 @@ LL_CONF_DIR=<conf dir> gdb --args <prefix>/sbin/sbd
 Or simply `systemctl start lavalite-sbd`. Then:
 
 ```sh
-cat /sys/fs/cgroup/lavalite/job_<jobid>/cgroup.events
-cat /sys/fs/cgroup/lavalite/job_<jobid>/cgroup.procs
+cat $CG/job_<jobid>/cgroup.events
+cat $CG/job_<jobid>/cgroup.procs
 grep 'job=<jobid>' <sbd log>
 grep 'cgroup scan' <sbd log>
 ```
@@ -415,7 +418,7 @@ On the execution host, as root:
 
 ```sh
 systemctl stop lavalite-sbd
-mkdir /sys/fs/cgroup/lavalite/job_999999
+mkdir $CG/job_999999
 systemctl start lavalite-sbd
 grep 'job=999999' <sbd log>
 ```
@@ -423,7 +426,7 @@ grep 'job=999999' <sbd log>
 Remove it afterwards:
 
 ```sh
-rmdir /sys/fs/cgroup/lavalite/job_999999
+rmdir $CG/job_999999
 ```
 
 ### Expected Result

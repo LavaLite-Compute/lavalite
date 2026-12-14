@@ -216,6 +216,7 @@ int cgroup_job_kill(struct sbd_job *);
 int cgroup_job_signal(struct sbd_job *, int);
 int cgroup_job_collect(struct sbd_job *);
 void cgroup_scan_lost(void);
+int sbd_host_name(char *, size_t);
 
 /* signal every process of the job: through its cgroup, else its
  * process group. 0 or an errno for the reply to mbd */

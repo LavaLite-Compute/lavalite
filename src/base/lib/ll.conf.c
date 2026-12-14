@@ -2,6 +2,7 @@
  * GPL v2
  */
 
+#include "config.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -16,7 +17,11 @@ struct ll_kv ll_params[PARAMS_COUNT] = {
     [LL_CLUSTER_NAME] = {"LL_CLUSTER_NAME", NULL},
     [LL_LOG_DIR] = {"LL_LOG_DIR", NULL},
     [LL_LOG_MASK] = {"LL_LOG_MASK", "LOG_WARNING"},
-    [LL_CGROUP_ROOT] = {"LL_CGROUP_ROOT", "/sys/fs/cgroup/lavalite"},
+    /* one root per version, as /opt/lavalite-<version>: two versions on
+     * one host keep their job_<id> apart. sbd adds its host, see
+     * cgroup_init() */
+    [LL_CGROUP_ROOT] = {"LL_CGROUP_ROOT",
+                        "/sys/fs/cgroup/lavalite-" PACKAGE_VERSION},
     [LL_SBD_JOB_FINISH_RETAIN] = {"LL_SBD_JOB_FINISH_RETAIN", "100"},
     [LL_SBD_PRUNE_INTERVAL] = {"LL_SBD_PRUNE_INTERVAL", "900"},
     [LL_MBD_JOB_FINISH_THRESHOLD] = {"LL_MBD_JOB_FINISH_THRESHOLD", "1000"},
