@@ -226,27 +226,58 @@ static void log_run_hosts(const struct job_data *job)
             job->res.num_gpus);
 }
 
-// Build specific host plan given the job requested machines
+/* one host of --machines in the plan, in the order listed */
+static void plan_machine(struct job_data *job, const char *name, int *n,
+                         struct pend_diag *diag)
+{
+    struct mbd_host *h = ll_hash_search(&job->queue->host_hash, name);
+    if (h == NULL) {
+        diag->not_in_queue++;
+        return;
+    }
+    /* a job logged before hosts listed twice were refused */
+    for (int i = 0; i < *n; i++) {
+        if (host_plan[i] == h)
+            return;
+    }
+    if (!host_meets_requirements(h, job, diag))
+        return;
+    host_plan[*n] = h;
+    (*n)++;
+}
+
+/* Build specific host plan given the job requested machines. The hosts
+ * go in the order the user listed them, a group in the order of its
+ * members: the first is the head, where a job not on every host runs,
+ * and the rank of each host. A host is listed once, see job_alloc(). */
 static int build_host_plan_machines(struct job_data *job,
                                     struct pend_diag *diag)
 {
     int n = 0;
     int need = job->res.machines.nentries;
 
-    struct ll_hash_iter it;
-    struct ll_hash_entry *e;
+    char buf[LL_BUFSIZ_4K];
+    char *save;
+    ll_strlcpy(buf, job->res.machines_str, sizeof(buf));
 
-    ll_hash_iter_init(&it, &job->res.machines);
-    while ((e = ll_hash_iter_next(&it)) != NULL) {
-        struct mbd_host *h = ll_hash_search(&job->queue->host_hash, e->key);
-        if (h == NULL) {
-            diag->not_in_queue++;
+    char *tok = strtok_r(buf, " \t,", &save);
+    while (tok != NULL) {
+        struct mbd_group *g = ll_hash_search(&group_name_hash, tok);
+        if (g == NULL) {
+            plan_machine(job, tok, &n, diag);
+            tok = strtok_r(NULL, " \t,", &save);
             continue;
         }
-        if (!host_meets_requirements(h, job, diag))
-            continue;
-        host_plan[n] = h;
-        ++n;
+
+        char members[LL_BUFSIZ_1K];
+        char *msave;
+        ll_strlcpy(members, g->members, sizeof(members));
+        char *m = strtok_r(members, " \t", &msave);
+        while (m != NULL) {
+            plan_machine(job, m, &n, diag);
+            m = strtok_r(NULL, " \t", &msave);
+        }
+        tok = strtok_r(NULL, " \t,", &save);
     }
 
     if (n < need) {

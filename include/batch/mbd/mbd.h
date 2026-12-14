@@ -421,7 +421,7 @@ struct job_data *job_find(int64_t);
 struct job_data *job_find_array(int64_t, int32_t);
 void job_set_list(struct job_data *, struct ll_list *, enum job_list_id);
 
-void machines_hash_populate(struct ll_hash *, const char *);
+int machines_hash_populate(struct ll_hash *, const char *);
 void mbd_job_signal_reply(struct mbd_host *, XDR *, struct protocol_header *);
 char *job_state_str(int);
 void token_alloc(const struct job_data *);

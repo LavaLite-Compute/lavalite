@@ -924,6 +924,28 @@ t_every_host_reject()
     pass $T
 }
 
+# --machines keeps the order: worker2 first is rank 0 and the head,
+# LL_NCPUS the cpus per host. A host listed twice is refused
+t_machines_order()
+{
+    local T=machines_order
+    every_write
+    local j=$(submit -m worker2,worker1 --every-host --cpus 2 \
+        $QA/every.sh none 2)
+    wait_state $j DONE 20 || { fail $T "no DONE: $(jstate $j)"; return; }
+    local e0=$QA/every/$j.0 e1=$QA/every/$j.1
+    grep -q '^LL_HEAD_HOST=worker2$' $e0 &&
+    grep -q '^LL_HEAD_HOST=worker2$' $e1 ||
+        { fail $T "head not worker2, see $QA/every"; return; }
+    grep -q '^LL_HOSTS=worker2:2,worker1:2$' $e0 ||
+        { fail $T "LL_HOSTS order, see $QA/every"; return; }
+    grep -q '^LL_NCPUS=2$' $e0 && grep -q '^LL_NCPUS=2$' $e1 ||
+        { fail $T "LL_NCPUS, see $QA/every"; return; }
+    as_user bsub -o /dev/null -m worker1,worker1 true >/dev/null 2>&1 &&
+        { fail $T "host twice accepted"; return; }
+    pass $T
+}
+
 # The system tests of src/tests/system against this sim cluster, as a
 # regression run. Not in the default list: SIMQA_ONLY=t_system.
 t_system()
@@ -968,7 +990,8 @@ for t in ${SIMQA_ONLY:-t_kill9_running t_kill9_disp t_kill9_all \
          t_finish_reused_id t_user_max_cpus t_linger t_setsid_signals \
          t_setsid_kill9 t_linger_sbd_restart t_no_children \
          t_terminate_setsid t_every_host_done t_every_host_fail \
-         t_every_host_bkill t_every_host_reject t_counters}; do
+         t_every_host_bkill t_every_host_reject t_machines_order \
+         t_counters}; do
     settle
     echo "START: ${t#t_} $(date +%T)"
     $t

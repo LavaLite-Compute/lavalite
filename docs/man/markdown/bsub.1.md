@@ -100,7 +100,12 @@ desktop session or display server are not propagated.
 ## Placement
 
 **-m**, **--machines** "*host* [*host* ...]"
-:   Restrict execution to the listed hosts or host groups.
+:   Restrict execution to the listed hosts or host groups. The job
+    runs on the hosts in the order listed, a host group in the order of
+    its members: the first host is the head (**LL_HEAD_HOST**), where a
+    job without **--every-host** starts, and each host's rank
+    (**LL_HOST_RANK**) is its place in the list. A host listed twice,
+    by name or through a group, is refused.
 
 ## I/O
 

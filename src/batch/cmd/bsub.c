@@ -215,6 +215,31 @@ static int count_machines(const char *machines)
     return n;
 }
 
+/* a host named twice in --machines: return 1 and the name in dup. Only
+ * the names as written, mbd also checks the members of groups */
+static int machines_dup(const char *machines, char *dup, size_t dupsz)
+{
+    char buf[4096];
+    char *names[1024];
+    char *save;
+    int n = 0;
+
+    snprintf(buf, sizeof(buf), "%s", machines);
+    char *tok = strtok_r(buf, ", ", &save);
+    while (tok != NULL && n < 1024) {
+        for (int i = 0; i < n; i++) {
+            if (strcmp(names[i], tok) == 0) {
+                snprintf(dup, dupsz, "%s", tok);
+                return 1;
+            }
+        }
+        names[n] = tok;
+        n++;
+        tok = strtok_r(NULL, ", ", &save);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     struct job_submit js;
@@ -420,8 +445,14 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (js.machines != NULL)
+    if (js.machines != NULL) {
+        char dup[256];
+        if (machines_dup(js.machines, dup, sizeof(dup))) {
+            fprintf(stderr, "bsub: --machines: host %s listed twice\n", dup);
+            return 1;
+        }
         js.num_hosts = count_machines(js.machines);
+    }
 
     /* --gpu-model requires --gpus */
     if (js.gpu_model != NULL && js.num_gpus == 0) {

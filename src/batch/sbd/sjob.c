@@ -204,6 +204,12 @@ static int set_job_env(const struct sbd_job *job)
             return -1;
     }
 
+    /* LL_NCPUS: the cpus the job has on this host, for the script to
+     * hand to the application: myapp --workers $LL_NCPUS */
+    snprintf(val, sizeof(val), "%d", job->ncpus);
+    if (setenv("LL_NCPUS", val, 1) < 0)
+        return -1;
+
     /* CUDA_VISIBLE_DEVICES: the ids mbd assigned on this host. A job
      * of one host, or a job on every host, each host gets its own. A
      * multi-host job started on its first host only does not get it:

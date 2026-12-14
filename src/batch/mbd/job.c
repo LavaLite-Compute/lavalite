@@ -122,7 +122,15 @@ static struct job_data *job_alloc(struct wire_job_submit *ws, int *err)
     job->res.storage_mb = ws->storage_mb;
 
     // Expand the host group and set the num_hosts
-    machines_hash_populate(&job->res.machines, ws->machines);
+    int nlisted = machines_hash_populate(&job->res.machines, ws->machines);
+    if (nlisted != (int) job->res.machines.nentries) {
+        LL_ERRX("job=%ld machines=%s lists a host twice", job->job_id,
+                ws->machines);
+        ll_hash_clear(&job->res.machines, NULL);
+        free(job);
+        *err = EINVAL;
+        return NULL;
+    }
     if (job->res.machines.nentries > 0)
         job->res.num_hosts = job->res.machines.nentries;
 
@@ -190,37 +198,46 @@ static struct job_data *job_alloc(struct wire_job_submit *ws, int *err)
     return job;
 }
 
-static void machines_hash_insert_token(struct ll_hash *h, const char *tok)
+/* insert a host, or the members of a group, return how many names */
+static int machines_hash_insert_token(struct ll_hash *h, const char *tok)
 {
     struct mbd_group *g = ll_hash_search(&group_name_hash, tok);
     if (g) {
         char tmp[LL_BUFSIZ_1K];
-        char *m;
+        char *save;
+        int n = 0;
         ll_strlcpy(tmp, g->members, sizeof(tmp));
-        m = strtok(tmp, " \t");
+        char *m = strtok_r(tmp, " \t", &save);
         while (m) {
             ll_hash_insert(h, m, NULL, 0);
-            m = strtok(NULL, " \t");
+            n++;
+            m = strtok_r(NULL, " \t", &save);
         }
-        return;
+        return n;
     }
     ll_hash_insert(h, tok, NULL, 0);
+    return 1;
 }
 
-void machines_hash_populate(struct ll_hash *h, const char *machines)
+/* the hosts of --machines, groups expanded. Returns how many names were
+ * listed: more than h->nentries, a host is there twice */
+int machines_hash_populate(struct ll_hash *h, const char *machines)
 {
     char buf[LL_BUFSIZ_4K];
+    char *save;
+    int n = 0;
 
     ll_hash_init(h, 101);
     if (machines[0] == 0)
-        return;
+        return 0;
 
     ll_strlcpy(buf, machines, sizeof(buf));
-    char *tok = strtok(buf, " \t,");
+    char *tok = strtok_r(buf, " \t,", &save);
     while (tok) {
-        machines_hash_insert_token(h, tok);
-        tok = strtok(NULL, " \t,");
+        n += machines_hash_insert_token(h, tok);
+        tok = strtok_r(NULL, " \t,", &save);
     }
+    return n;
 }
 
 static int write_script(const struct job_data *job,

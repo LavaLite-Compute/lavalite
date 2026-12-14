@@ -544,7 +544,15 @@ allocated hosts in `LL_HOSTS`, for example `hostA:4,hostB:4`. Each
 entry gives the host name and the number of CPUs allocated there.
 `LL_HEAD_HOST` is the first host, `LL_NHOSTS` the number of hosts,
 `LL_HOST_RANK` the index of the host the job runs on, `0` on the
-first.
+first, `LL_NCPUS` the CPUs the job has on that host. With
+`--machines` the hosts keep the order listed.
+
+`LL_NCPUS` is for the job script to hand to the application, which
+then needs no CPU count of its own on the `bsub` line:
+
+```sh
+myapp --workers $LL_NCPUS
+```
 
 By default LavaLite starts the job on the first host only. The
 application or launcher must start processes on the remaining hosts,
