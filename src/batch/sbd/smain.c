@@ -292,7 +292,6 @@ static int sbd_init_signals(void)
 
 static void sbd_reap_children(void)
 {
-    LL_DEBUG("enter");
     int status;
     pid_t pid;
 

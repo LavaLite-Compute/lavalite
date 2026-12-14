@@ -415,7 +415,8 @@ int mbd_dispatch_job(struct job_data *job)
 
     /* a job on every host goes to every host, all or nothing: every
      * sbd must be there. The plan picks connected hosts only, see
-     * mark_candidates(). */
+     * mark_candidates().
+     */
     int every = job_every_host(job);
     int nsend = 1;
     if (every) {
