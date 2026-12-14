@@ -76,11 +76,16 @@ LavaLite currently supports:
 
 The primary documentation is located under:
 
-```text
-docs/admin
-docs/testing
-docs/man
-```
+- [docs/admin](docs/admin), the administrator guide: start with the
+  [overview](docs/admin/00-overview.md), then
+  [installation](docs/admin/01-install.md),
+  [queues, hosts and jobs](docs/admin/02-queue-hosts-jobs.md),
+  [operations](docs/admin/03-operations.md),
+  [performance](docs/admin/04-performance.md),
+  [cgroups](docs/admin/05-cgroups.md),
+  [testing](docs/admin/06-testing.md)
+- [docs/testing](docs/testing/README.md), the test plan
+- [docs/man](docs/man/markdown), the man pages
 
 # License
 

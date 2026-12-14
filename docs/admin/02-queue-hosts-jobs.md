@@ -191,7 +191,7 @@ A complete submission example is given under *Submitting Jobs* below.
 
 A job is a cgroup with an allocation of resources. The job script
 submitted with `bsub` is the first process in that cgroup; the job is
-everything that runs in it. See *The Job* in the overview.
+everything that runs in it. See [The Job](00-overview.md#the-job).
 
 LavaLite gives each job a unique job ID and records its queue,
 requested resources, and scheduling conditions. Submission does not
@@ -302,8 +302,8 @@ A running job remains alive until the last process in its cgroup exits.
 The job script's exit does not by itself cause `sbd` to kill remaining
 processes. Job processes are signaled when requested or when a
 configured limit requires termination. The job's reported exit status
-is the job script's exit status; see the architecture overview for the
-full lifecycle rule.
+is the job script's exit status; see [The Job](00-overview.md#the-job)
+for the full lifecycle rule.
 
 ### Resource Allocation
 
@@ -373,8 +373,8 @@ Job <109139>  User <sofia>  Queue <batch>  Status <DONE>
 ```
 
 `bhist -r` and `bhist -p` show only the running or pending jobs. Every
-`bhist` reads all the manifest archives: see Manifest Archives in the
-operations guide for pruning them.
+`bhist` reads all the manifest archives: see [Manifest
+Archives](03-operations.md#manifest-archives) for pruning them.
 
 ### Signal a Job
 
@@ -578,8 +578,10 @@ bsub --nhosts 2 --every-host torchrun --nnodes=$LL_NHOSTS \
     --node_rank=$LL_HOST_RANK --master_addr=$LL_HEAD_HOST train.py
 ```
 
-Every copy is a process of the job: counted, limited and signaled
-like any other, its usage reported at the end. The job is all or
+Every copy is a process of the job, in the job cgroup of its host:
+counted, limited and signaled like any other, its usage reported at
+the end, see [cgroups](05-cgroups.md). The tests are in
+[Job on Every Host Tests](../testing/23-every-host.md). The job is all or
 nothing:
 
 - It is `RUN` once every host started its copy, `DISP` until then.
@@ -653,7 +655,7 @@ End Service
 - `PORT` is the port inside the namespace, the same for every
   instance. The endpoint port on the host is picked by `sbd`.
 - `QUEUE` must be in `llb.queues`. Its hosts need the setup of
-  Service Hosts in the installation guide.
+  [Service Hosts](01-install.md#service-hosts).
 - `RESTART`, `RUNLIMIT` and `TOKEN_ENV`: see `llb.services(5)`.
 
 `mbd` reads `llb.services` at startup. After a change:
@@ -850,7 +852,7 @@ The endpoint does not answer:
 - The connection comes from the execution host itself: try from the
   login node, see above.
 - `sysctl net.ipv4.ip_forward` is `0` on the execution host: set it to
-  `1`, see Service Hosts in the installation guide.
+  `1`, see [Service Hosts](01-install.md#service-hosts).
 - `ip netns exec svcN ss -ltnp` shows nothing on `PORT`, or only
   `127.0.0.1`: the application did not start, listens on another port
   or on localhost only. Check `COMMAND` and the job's output.

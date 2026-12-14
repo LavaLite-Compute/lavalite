@@ -143,6 +143,8 @@ bjobs --all
 
 ## Restarting an Execution Host
 
+Tests: [Job Lifetime Tests](../testing/22-job-lifetime.md).
+
 Restart `sbd`:
 
 ```sh
@@ -170,7 +172,8 @@ cgroup scan base=/sys/fs/cgroup/lavalite-2.0.1/node01 lost=1
 `populated=1` means processes still run in it, `populated=0` that it is
 empty. `sbd` neither kills nor removes anything: the administrator
 decides. `mbd` may have dispatched the job again in the meantime;
-check it with `bjobs` and `bhist` before acting.
+check it with `bjobs` and `bhist` before acting. See [Lost
+Cgroups](05-cgroups.md#lost-cgroups).
 
 ## Job Launch Failures
 
@@ -198,6 +201,8 @@ If the user command starts successfully and later exits with
 a non-zero status, the job is reported as `EXIT`.
 
 ## Unresponsive Execution Hosts
+
+Tests: [Robustness Tests](../testing/18-robustness.md#pid-timeout).
 
 When `mbd` dispatches a job, the job shows as `DISP` in `bjobs`
 until `sbd` reports the pid of the started job. A healthy `sbd`
@@ -415,6 +420,8 @@ bhist
 Verify that jobs remain visible after restart.
 
 ## Orphan Jobs
+
+Tests: [Robustness Tests](../testing/18-robustness.md).
 
 A job is an orphan when it references a queue, a service, a host or
 a token pool that is no longer in the configuration. This happens when the

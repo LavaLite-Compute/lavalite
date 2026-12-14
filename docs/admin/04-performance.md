@@ -4,7 +4,8 @@
 
 This chapter describes the performance of the core client commands
 (`bsub`, `bjobs`, `bhist`) as a function of job table size, and of
-bulk array submission as a function of array size.
+bulk array submission as a function of array size. The measurements
+are one of the test layers described in [Testing](06-testing.md).
 
 The numbers below were measured for 2.0.0 with the same method as for
 1.1.0, and are within noise of the 1.1.0 numbers: 2.0.0 has no
@@ -26,8 +27,8 @@ The live manifest is the file named `manifest`. When
 recent finished ones are written to a new `manifest` and the old file
 is renamed `manifest.N`. Rotated files (`manifest.1`, `manifest.2`,
 ...) are immutable archives; they are never written to again, and
-never removed by LavaLite: see Manifest Archives in the operations
-guide.
+never removed by LavaLite: see [Manifest
+Archives](03-operations.md#manifest-archives).
 
 `bhist` reconstructs job history by reading every rotated archive,
 oldest first, then the live manifest. `mbd` itself only ever appends

@@ -147,7 +147,8 @@ filing a test failure.
   at `cgroup.procs` of the job cgroup.
 
 - **If cgroup setup fails, job control falls back to the process
-  group.** cgroup v2 is required (see `docs/admin/01-install.md`).
+  group.** cgroup v2 is required (see
+  [cgroups](../admin/05-cgroups.md#without-a-cgroup)).
   `sbd` sends every signal through the job cgroup when it has
   processes: SIGSTOP and SIGCONT freeze and thaw it, SIGKILL is
   `cgroup.kill`, other signals go to each process in `cgroup.procs`.

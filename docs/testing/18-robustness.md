@@ -10,9 +10,11 @@ finished jobs across compaction and restart.
 
 These tests cover:
 
-- pid timeout, see *Unresponsive Execution Hosts* in the operations guide
-- host taint, see *Job Launch Failures*
-- orphan jobs, see *Orphan Jobs*
+- pid timeout, see [Unresponsive Execution
+  Hosts](../admin/03-operations.md#unresponsive-execution-hosts)
+- host taint, see [Job Launch
+  Failures](../admin/03-operations.md#job-launch-failures)
+- orphan jobs, see [Orphan Jobs](../admin/03-operations.md#orphan-jobs)
 - `bkill -s kill`, see `bkill(1)`
 - `LL_MBD_JOB_FINISH_PERIOD`, see `ll.conf(5)`
 - `--dependency` across a reject, see `bsub(1)`
@@ -48,7 +50,7 @@ sudo SIMQA_USER=lavalite ./src/tests/sim/simqa.sh
 
 `SIMQA_ONLY="t_taint t_orphans"` runs a subset, `SIMQA_KEEP=1` keeps
 the scratch directory with logs, state and manifest. All options and
-how to read a failure: `simqa.md`.
+how to read a failure: [simqa](simqa.md).
 `SIMQA_ONLY=t_system` runs `src/tests/system/run_tests.sh` against
 the same sim cluster as a regression run; `bsub_gpu` fails there, the
 sims have no GPU, and `bsub_io` needs `/export/soft/tmp`. Each test below

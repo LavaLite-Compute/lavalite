@@ -13,7 +13,8 @@ instance restarts on another host.
 
 - Environment validation completed.
 - The test user runs `bservices` from a host that is *not* the
-  execution host (see `90-things-to-know.md`, local access).
+  execution host (see [Things to Know](90-things-to-know.md), local
+  access).
 - `ip` (iproute2) and `nft` installed on the execution hosts.
 - `llb.services` contains the echo service from
   `src/tests/services/`:

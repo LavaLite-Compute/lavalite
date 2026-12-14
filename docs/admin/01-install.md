@@ -6,7 +6,7 @@ LavaLite requires:
 
 - Linux x86_64 or aarch64
 - Kernel 5.14 or later
-- cgroup v2
+- cgroup v2, see [cgroups](05-cgroups.md#requirements)
 - a service manager (systemd examples provided)
 - OpenSSL 1.1.1 or later
 - NTP or chrony
@@ -277,8 +277,8 @@ The execution hosts of a service queue need:
 - The endpoint ports, 30000 and up, reachable from the login node.
 
 Users start instances and connect to them from the login node, a host
-that is not in the service queue: see Services in the queues, hosts
-and jobs guide.
+that is not in the service queue: see
+[Services](02-queue-hosts-jobs.md#services).
 
 ## Post-Install Setup
 
@@ -534,7 +534,7 @@ systemctl enable --now lavalite-sbd
 
 Simulated hosts, a debug tool, run as `sbd -s <name>` on their
 `REAL_HOST`, by hand or with a copy of `lavalite-sbd-sim.service` per
-sim.
+sim. See [Simulated Hosts](06-testing.md#simulated-hosts).
 
 All units restart their daemon when it dies (`Restart=on-failure`).
 `sbd` units use `KillMode=process`: running jobs survive a restart of

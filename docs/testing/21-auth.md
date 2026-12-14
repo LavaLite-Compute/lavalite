@@ -12,7 +12,8 @@ security invariant:
 These tests cover:
 
 - the two keys, `ll.auth.key` and `ll.daemon.key`, and their
-  permissions, see *Authentication Keys* in the install guide
+  permissions, see [Authentication
+  Keys](../admin/01-install.md#authentication-keys)
 - `llsign`, the setgid helper that signs client requests, see
   `llsign(8)`
 - the checks in `mbd` and `sbd`, see `lavalite(7)`

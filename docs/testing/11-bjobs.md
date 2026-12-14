@@ -6,8 +6,8 @@ Verify that `bjobs` displays batch jobs correctly and reports the
 user-visible job states documented for LavaLite 1.0.
 
 This test file focuses only on job visibility and filtering. Job
-submission is covered in `10-bsub-basic.md`. Job control operations are
-covered in `13-bkill.md`.
+submission is covered in [Basic Submission](10-bsub-basic.md). Job
+control operations are covered in [bkill](12-bkill.md).
 
 ## Prerequisites
 

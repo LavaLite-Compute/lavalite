@@ -5,7 +5,7 @@
 Verify what happens when the administrator changes the configuration
 and restarts `mbd`, including the edge cases: errors in the files and
 capacity lowered under running jobs. Removed objects and orphan
-jobs are covered by `18-robustness.md`.
+jobs are covered by [Robustness Tests](18-robustness.md).
 
 The rule under test: **mbd stays up and creates all it can.** An
 object with a configuration error is not created, the reason is
@@ -418,5 +418,5 @@ The configuration test set passes when:
   drains the host.
 - `HOSTS = all` means every host, `all` is reserved.
 - `USER_MAX_CPUS` holds a user to its CPUs, per user, across restarts.
-- Removing a service with live instances: see TEST-248 in
-  `18-robustness.md`.
+- Removing a service with live instances: see
+  [TEST-248](18-robustness.md#test-248-orphan-service-manual).

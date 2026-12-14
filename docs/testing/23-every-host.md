@@ -2,8 +2,7 @@
 
 ## Purpose
 
-Verify `bsub --every-host`, see `bsub(1)` and the admin guide, *Every
-Host*:
+Verify `bsub --every-host`, see `bsub(1)` and the [admin guide](../admin/02-queue-hosts-jobs.md) section *Every Host*:
 
 - The job script runs on every host of the job, one copy per host,
   each in the job cgroup of its host, with `LL_HEAD_HOST`,
@@ -12,8 +11,10 @@ Host*:
 - All or nothing: `RUN` once every host forked, `DONE` when every copy
   exits 0. A copy exiting non-zero kills the others, `EXIT`. A host
   rejecting or losing the job kills the others, back to `PEND`.
-- Not when the job was told to end: after `bkill`, the run limit or
-  `--terminate`, every copy ends its own way.
+- When the job was told to end, by bkill, its run limit or --terminate, a copy
+  exiting non-zero does not kill the others: they all got the signal and each is
+  shutting down its own way, for example in a TERM handler. The job ends when the
+  last copy exits.
 - The ranks survive an `mbd` restart and compaction. `bhist -l` shows
   each host's part.
 
@@ -88,7 +89,8 @@ bhist -l <jobid>
 ```
 
 `$CG` is `LL_CGROUP_ROOT/<host>` on each host, see
-`22-job-lifetime.md`.
+[Job Lifetime Tests](22-job-lifetime.md) and
+[cgroups](../admin/05-cgroups.md#looking-at-a-job).
 
 #### Expected Result
 
@@ -285,7 +287,7 @@ pgrep -a sleep
 #### Commands
 
 On `hostB`, as root, make `sbd` fail to create the job directory, as
-in TEST-235:
+in [TEST-235](18-robustness.md#test-235-rejecting-sbd-taints-its-host):
 
 ```sh
 jd=$LL_STATE_DIR/sbd/hostB/jobs
@@ -406,4 +408,5 @@ records `hostB` reported the job missing and it was requeued.
 `t_every_host_fail`, `t_every_host_bkill`, `t_every_host_reject`,
 `t_every_host_mbd_restart`, `t_every_host_sbd_down`,
 `t_every_host_sbd_down_kill9`, `t_every_host_bkill_trap`,
-`t_machines_order`. `peers.py` and real cgroups are manual.
+`t_machines_order`, see [simqa](simqa.md). `peers.py` and real
+cgroups are manual.

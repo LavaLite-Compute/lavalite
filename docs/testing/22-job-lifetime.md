@@ -21,7 +21,8 @@ Verify the job lifecycle rule:
 
 - Environment validation completed.
 - At least one execution host with cgroup v2 (see
-  `90-things-to-know.md`). Check the `sbd` log has no
+  [Things to Know](90-things-to-know.md) and
+  [cgroups](../admin/05-cgroups.md)). Check the `sbd` log has no
   `cgroup init failed`.
 - Root on the execution host, to look at the job cgroup and restart
   `sbd`.
@@ -73,7 +74,8 @@ chmod 755 $HOME/lt/*.sh
 
 ## Automation
 
-`src/tests/sim/simqa.sh` runs these tests on one box, see `simqa.md`:
+`src/tests/sim/simqa.sh` runs these tests on one box, see
+[simqa](simqa.md):
 `t_linger` TEST-330, `t_setsid_signals` TEST-331..333,
 `t_setsid_kill9` TEST-334, `t_terminate_setsid` TEST-335,
 `t_linger_sbd_restart` TEST-336, `t_no_children` TEST-337.

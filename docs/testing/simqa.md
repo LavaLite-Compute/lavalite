@@ -44,7 +44,8 @@ build tree.
   `localhost` works on most boxes.
 - The `mbd` port `SIMQA_PORT` free.
 - For the job lifetime scenarios, cgroup v2 as for a real execution
-  host, see `docs/admin/01-install.md`. Without it the three scenarios
+  host, see [cgroups](../admin/05-cgroups.md#requirements). Without it
+  the three scenarios
   that need the cgroup print `SKIP`, the others still run.
 
 ## Running
@@ -134,7 +135,7 @@ Between scenarios `settle` kills every job and waits for both workers
 
 ## Scenarios
 
-### Robustness, `18-robustness.md`
+### Robustness, [`18-robustness.md`](18-robustness.md)
 
 | Scenario | Test |
 |---|---|
@@ -155,13 +156,13 @@ Between scenarios `settle` kills every job and waits for both workers
 | `t_finish_reused_id` | TEST-265 finish for a reused job id |
 | `t_counters` | TEST-270 `mbd` alive, counters consistent, run last |
 
-### Configuration, `19-config-changes.md`
+### Configuration, [`19-config-changes.md`](19-config-changes.md)
 
 | Scenario | Test |
 |---|---|
 | `t_user_max_cpus` | TEST-323 `USER_MAX_CPUS` |
 
-### Job lifetime, `22-job-lifetime.md`
+### Job lifetime, [`22-job-lifetime.md`](22-job-lifetime.md)
 
 | Scenario | Test |
 |---|---|

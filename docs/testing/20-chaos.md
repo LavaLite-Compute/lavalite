@@ -44,7 +44,7 @@ The programs are in `src/tests/chaos`.
   in the hosts file.
 - For `sload`: a service in `llb.services`, `echotest` by default.
   Run `sload` on the login node, a host not in the service queue: see
-  Services in the administrator guide. On an execution host the
+  [Services](../admin/02-queue-hosts-jobs.md#services). On an execution host the
   endpoint check is skipped for instances running there.
 - One `sload` per user and service: its final check looks at all
   instances of the user.
@@ -111,6 +111,6 @@ kills it.
 - A failed `bsub` or `bservices` while `mbd` restarts is counted, not
   judged: `bsub_fail` and `start_fail` in the final line.
 - `--freeze-secs` above 20 lets the pid timeout disconnect the frozen
-  `sbd`, see `18-robustness.md`.
+  `sbd`, see [Robustness Tests](18-robustness.md).
 - `pchaos` tests pending job replay with an `mbd` of its own and no
   `sbd`; run it alone, not during a chaos run.

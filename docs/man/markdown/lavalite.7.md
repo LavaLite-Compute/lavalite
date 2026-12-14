@@ -60,8 +60,14 @@ Subdirectories:
     bin/        user commands (bsub, bjobs, bkill, ...)
     sbin/       daemons (mbd, sbd)
     etc/        configuration files
-    var/state/  persistent daemon state
+    var/state/  persistent daemon state, sbd/<host>/ per sbd
     var/log/    daemon log files
+
+Job cgroups, one subtree per **sbd** as for its state:
+
+    /sys/fs/cgroup/lavalite-<version>/<host>/job_<jobid>/
+
+The root is **LL_CGROUP_ROOT** of **ll.conf**(5).
 
 ## System user
 

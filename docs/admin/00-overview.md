@@ -69,9 +69,13 @@ signal it. This is a robustness fallback, not a mode of operation:
 without the cgroup, limits are not enforced, usage is not collected,
 and a process that left the process group is not reached.
 
-A job with more than one host holds resources on each of them, but
-its cgroup is on the first host only. See *Multi-Host Jobs* in the
-queues, hosts and jobs guide.
+A job with more than one host holds resources on each of them. Its
+cgroup is on the first host only, unless it runs with `--every-host`:
+then every host has one, with its own copy of the script. See
+[Multi-Host Jobs](02-queue-hosts-jobs.md#multi-host-jobs).
+
+What `sbd` does with each cgroup, file by file, and how to look at a
+job on a host: [cgroups](05-cgroups.md).
 
 ## Architecture
 
@@ -111,7 +115,8 @@ port, and `mbd` never initiates a connection to it.
 CPU and memory allocations are enforced using Linux cgroup v2 controls.
 `sbd` creates one cgroup per job and uses it for resource accounting,
 resource enforcement, and job control operations such as suspend,
-resume, and terminate. See *The Job* above.
+resume, and terminate. See [The Job](#the-job) and
+[cgroups](05-cgroups.md).
 
 GPU allocation is scheduler-enforced and prevents conflicting placement,
 but does not currently provide operating-system-level device isolation.
@@ -278,3 +283,29 @@ var/log/
 var/state/
     Persistent scheduler state
 ```
+
+The state and the job cgroups follow the same rule: every `sbd` owns
+a subtree named after its host, so two versions, or several sims, on
+one host never share a job.
+
+```text
+/opt/lavalite-<version>/var/state/
+    mbd/                       mbd state, the manifest
+    sbd/<host>/                one sbd: jobs/, state/
+
+/sys/fs/cgroup/lavalite-<version>/    LL_CGROUP_ROOT
+    <host>/                    one sbd, created at its start
+        job_<jobid>/           one job, on this host
+```
+
+`sbd` creates both levels of the cgroup tree at startup and hands the
+memory and cpu controllers down each level. `LL_CGROUP_ROOT` in
+`ll.conf` replaces the root; the host is always added. See
+[cgroups](05-cgroups.md#the-tree).
+
+## Testing
+
+Every feature comes with its tests: a manual test plan in
+[docs/testing](../testing/README.md), scripts in `src/tests/system`,
+the self-contained cluster simulator `simqa.sh`, and chaos runs that
+kill daemons under load. See [Testing](06-testing.md).
