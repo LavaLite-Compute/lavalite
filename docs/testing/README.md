@@ -55,6 +55,11 @@ LavaLite commands, daemons, persistent state, and event replay logic.
   and `setsid` processes, signals after the script exited, `sbd`
   restart, job cgroups `sbd` lost.
 
+- `23-every-host.md`
+  `bsub --every-host`: one copy per host with its rank, `--machines`
+  order, a failing copy, a graceful `bkill`, a rejecting or down host,
+  `mbd` restart and compaction, the `peers.py` reference app.
+
 ### Configuration
 
 - `19-config-changes.md`
