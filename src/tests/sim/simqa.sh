@@ -828,6 +828,99 @@ t_counters()
         pass $T || fail $T "mbd died or counters off, see $QA"
 }
 
+# bsub --every-host: the job script runs on both sims, each copy
+# writes its environment to $QA/every/<jobid>.<rank>
+every_write()
+{
+    mkdir -p $QA/every; chmod 777 $QA/every
+    # $1 rank that exits 3 after 2 seconds, none: no rank; $2 seconds the
+    # others sleep, with a 96xx tag to find them
+    cat > $QA/every.sh <<END
+#!/bin/sh
+env > $QA/every/\$LL_JOBID.\$LL_HOST_RANK
+if [ "\$LL_HOST_RANK" = "\$1" ]; then
+    sleep 2
+    exit 3
+fi
+sleep \$2
+END
+    chmod 755 $QA/every.sh
+}
+
+t_every_host_done()
+{
+    local T=every_host_done
+    every_write
+    local j=$(submit -m worker1,worker2 --every-host --gpus 1 \
+        $QA/every.sh none 3)
+    wait_state $j RUN 20 || { fail $T "no RUN: $(jstate $j)"; return; }
+    wait_state $j DONE 20 || { fail $T "no DONE: $(jstate $j)"; return; }
+    local e0=$QA/every/$j.0 e1=$QA/every/$j.1
+    [ -f $e0 ] && [ -f $e1 ] || { fail $T "no env from both hosts"; return; }
+    grep -q '^LL_NHOSTS=2$' $e0 && grep -q '^LL_NHOSTS=2$' $e1 &&
+    grep -q '^LL_HOST_RANK=0$' $e0 && grep -q '^LL_HOST_RANK=1$' $e1 ||
+        { fail $T "rank or nhosts, see $QA/every"; return; }
+    local h0=$(grep '^LL_HEAD_HOST=' $e0) h1=$(grep '^LL_HEAD_HOST=' $e1)
+    [ -n "$h0" ] && [ "$h0" = "$h1" ] ||
+        { fail $T "head host $h0 $h1"; return; }
+    grep -q '^CUDA_VISIBLE_DEVICES=' $e0 &&
+    grep -q '^CUDA_VISIBLE_DEVICES=' $e1 ||
+        { fail $T "CUDA_VISIBLE_DEVICES, see $QA/every"; return; }
+    mlog | grep -q "job=$j running on all 2 hosts" &&
+    mlog | grep -q "job=$j all 2 hosts done failed=0" ||
+        { fail $T "mbd log, see $QA"; return; }
+    pass $T
+}
+
+t_every_host_fail()
+{
+    local T=every_host_fail
+    every_write
+    # rank 1 exits 3, rank 0 sleeps: mbd kills rank 0, the job is EXIT
+    local j=$(submit -m worker1,worker2 --every-host $QA/every.sh 1 9601)
+    wait_state $j RUN 20 || { fail $T "no RUN: $(jstate $j)"; return; }
+    wait_state $j EXIT 20 || { fail $T "no EXIT: $(jstate $j)"; return; }
+    alive 9601 && { fail $T "rank 0 alive"; return; }
+    mlog | grep -q "job=$j ending=exit by rank=1" ||
+        { fail $T "no ending=exit, see $QA"; return; }
+    pass $T
+}
+
+t_every_host_bkill()
+{
+    local T=every_host_bkill
+    every_write
+    local j=$(submit -m worker1,worker2 --every-host $QA/every.sh none 9602)
+    wait_state $j RUN 20 || { fail $T "no RUN: $(jstate $j)"; return; }
+    as_user bkill $j >/dev/null
+    wait_state $j EXIT 20 || { fail $T "no EXIT: $(jstate $j)"; return; }
+    alive 9602 && { fail $T "process alive"; return; }
+    mlog | grep -q "job=$j sig=15 sent to 2 hosts" ||
+        { fail $T "signal not on both hosts, see $QA"; return; }
+    pass $T
+}
+
+t_every_host_reject()
+{
+    local T=every_host_reject
+    every_write
+    # worker2 rejects, the copy on worker1 is killed, the job goes back
+    # to pending, worker2 tainted
+    local jd=$QA/state/sbd/worker2/jobs
+    mv $jd $jd.save && touch $jd
+    local j=$(submit -m worker1,worker2 --every-host $QA/every.sh none 9603)
+    wait_log "job=$j rank=[01] rejected by sbd=worker2" 15 ||
+        { fail $T "no reject"; rm -f $jd; mv $jd.save $jd; return; }
+    wait_log "job=$j all 2 hosts done, back to pending" 15 ||
+        { fail $T "not back to pending"; rm -f $jd; mv $jd.save $jd; return; }
+    rm -f $jd; mv $jd.save $jd
+    [ "$(jstate $j)" = PEND ] || { fail $T "state=$(jstate $j)"; return; }
+    sleep 2
+    alive 9603 && { fail $T "copy on worker1 alive"; return; }
+    as_user bkill -s 9 $j >/dev/null
+    pass $T
+}
+
 # The system tests of src/tests/system against this sim cluster, as a
 # regression run. Not in the default list: SIMQA_ONLY=t_system.
 t_system()
@@ -871,7 +964,8 @@ for t in ${SIMQA_ONLY:-t_kill9_running t_kill9_disp t_kill9_all \
          t_retention t_suspend_restart t_gpu_multihost t_manifest_removed \
          t_finish_reused_id t_user_max_cpus t_linger t_setsid_signals \
          t_setsid_kill9 t_linger_sbd_restart t_no_children \
-         t_terminate_setsid t_counters}; do
+         t_terminate_setsid t_every_host_done t_every_host_fail \
+         t_every_host_bkill t_every_host_reject t_counters}; do
     settle
     echo "START: ${t#t_} $(date +%T)"
     $t

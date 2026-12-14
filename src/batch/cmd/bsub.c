@@ -44,6 +44,7 @@ static void usage(FILE *f)
         "\n"
         "Placement:\n"
         "  -m, --machines \"h ...\"   Restrict to listed hosts or host groups\n"
+        "  -E, --every-host         Run the command on every host of the job\n"
         "\n"
         "I/O:\n"
         "  -o, --stdout PATH        Standard output (default: stdout.<jobid>)\n"
@@ -235,6 +236,7 @@ int main(int argc, char **argv)
         {"gpu-model", required_argument, NULL, 'G'},
         {"tokens", required_argument, NULL, 'T'},
         {"exclusive", no_argument, NULL, 'x'},
+        {"every-host", no_argument, NULL, 'E'},
         {"machines", required_argument, NULL, 'm'},
         {"stdout", required_argument, NULL, 'o'},
         {"stderr", required_argument, NULL, 'e'},
@@ -251,7 +253,7 @@ int main(int argc, char **argv)
 
     int c;
     while ((c = getopt_long(argc, argv,
-                            "q:J:P:C:n:N:M:s:g:G:T:xm:o:e:i:Ha:b:t:W:w:hV",
+                            "q:J:P:C:n:N:M:s:g:G:T:xEm:o:e:i:Ha:b:t:W:w:hV",
                             opts, NULL)) != -1) {
         switch (c) {
         case 'q':
@@ -345,6 +347,9 @@ int main(int argc, char **argv)
         }
         case 'x':
             js.flags |= JOB_FLAG_EXCLUSIVE;
+            break;
+        case 'E':
+            js.flags |= JOB_FLAG_EVERY_HOST;
             break;
         case 'm':
             js.machines = optarg;

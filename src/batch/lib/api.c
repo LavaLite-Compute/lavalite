@@ -1197,6 +1197,8 @@ const char *llb_job_state_str(int32_t state)
         return "ORPHAN";
     case JOB_UNKNOWN:
         return "UNKNOWN";
+    case JOB_ENDING:
+        return "ENDING";
     default:
         return "BADSTATE";
     }

@@ -274,6 +274,8 @@ bool_t xdr_wire_job_start(XDR *xdrs, struct wire_job_start *p)
         return false;
     if (!xdr_opaque(xdrs, p->token, sizeof(p->token)))
         return false;
+    if (!xdr_int32_t(xdrs, &p->host_rank))
+        return false;
     return true;
 }
 

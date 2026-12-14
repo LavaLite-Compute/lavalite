@@ -65,7 +65,7 @@ wait
 ## mpi_hello.c: self-launch baseline
 
 Every rank prints rank, host, pid and cgroup. `mpi_hello.sh` turns
-`LL_HOSTS` into an Open MPI hostfile and runs `mpirun` over ssh. This
+`LL_HOSTS`, `hostA:2,hostB:2`, into an Open MPI hostfile and runs `mpirun` over ssh. This
 is the case LavaLite does not launch: ranks on the other hosts are
 outside the job cgroup, and the output shows it.
 

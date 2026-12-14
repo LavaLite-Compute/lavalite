@@ -540,20 +540,56 @@ submit the next stage when they finish.
 ## Multi-Host Jobs
 
 A job submitted with `--nhosts` greater than 1 receives a list of
-allocated hosts in `LL_HOSTS`, for example `hostA 4,hostB 4`. Each
+allocated hosts in `LL_HOSTS`, for example `hostA:4,hostB:4`. Each
 entry gives the host name and the number of CPUs allocated there.
+`LL_HEAD_HOST` is the first host, `LL_NHOSTS` the number of hosts,
+`LL_HOST_RANK` the index of the host the job runs on, `0` on the
+first.
 
-LavaLite starts the job on the first host only. The application or
-launcher must start processes on the remaining hosts, for example
-with SSH, Ray, or MPI. Processes started this way are outside the
-LavaLite job cgroup and are not reached by `bkill`.
+By default LavaLite starts the job on the first host only. The
+application or launcher must start processes on the remaining hosts,
+for example with SSH or MPI. Processes started this way are outside
+the LavaLite job cgroup and are not reached by `bkill`.
 
 A multi-host job with `--gpus` holds its GPUs on every host but gets
 no `CUDA_VISIBLE_DEVICES`. Run it with `--exclusive` and all the GPUs
 of each host: every GPU of a host is then the job's, and the framework
 picks one per process by its local rank. See `llb.hosts(5)`.
 
-Starting the job on every host is planned for a future release.
+### Every Host
+
+With `--every-host` LavaLite starts the job script on every host of
+the job, one copy per host, each in the job cgroup of its host, with
+its own `LL_HOST_RANK` and, with `--gpus`, its own
+`CUDA_VISIBLE_DEVICES`. Frameworks that run the same command on every
+host and find each other through the first host, such as torchrun,
+Ray or Dask, need nothing else:
+
+```sh
+bsub --nhosts 2 --every-host torchrun --nnodes=$LL_NHOSTS \
+    --node_rank=$LL_HOST_RANK --master_addr=$LL_HEAD_HOST train.py
+```
+
+Every copy is a process of the job: counted, limited and signaled
+like any other, its usage reported at the end. The job is all or
+nothing:
+
+- It is `RUN` once every host started its copy, `DISP` until then.
+- It is `DONE` when every copy exited 0.
+- When a copy exits non-zero, `mbd` kills the others and the job is
+  `EXIT`, with the exit status of that copy.
+- When a host rejects the job, `mbd` kills the copies already
+  started and the job goes back to `PEND`.
+- `bkill` signals every copy.
+
+While `mbd` waits for every host to report its finish after a failure
+or a reject, `bjobs` shows `ENDING`. The usage reported at the end is
+the CPU time summed over the hosts, and the peak memory and swap of
+any host.
+
+Across an `mbd` restart the job keeps running. A host that finished
+its copy before the restart is reported missing by its `sbd`
+afterwards, and the job goes back to `PEND` once the others finished.
 
 ## Services
 

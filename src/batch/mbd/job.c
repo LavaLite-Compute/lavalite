@@ -44,6 +44,7 @@ void job_free(struct job_data *job)
 {
     dep_list_free(&job->deps);
     free(job->run_hosts);
+    job_ranks_free(job);
     ll_hash_clear(&job->res.machines, NULL);
     ll_list_clear(&job->res.tokens, free);
     if (job_is_service(job)) {
@@ -176,6 +177,12 @@ static struct job_data *job_alloc(struct wire_job_submit *ws, int *err)
     job->run_hosts = calloc(job->res.num_hosts, sizeof(struct mbd_host *));
     if (job->run_hosts == NULL) {
         LL_ERR("calloc failed");
+        free(job);
+        *err = ENOMEM;
+        return NULL;
+    }
+    if (job_ranks_alloc(job) < 0) {
+        free(job->run_hosts);
         free(job);
         *err = ENOMEM;
         return NULL;
@@ -440,27 +447,27 @@ static int job_write_usage(const struct job_data *job,
     return 0;
 }
 
-// Undo the optimistic dispatch to sbd. Running jobs got back to pending.
-static void mbd_job_reject_dispatch(struct job_data *job)
+/* sbd rejects only before fork, on its own failures: job dir, state
+ * dir, script, namespace, fork. Taint the host so the next dispatch
+ * goes elsewhere, see mark_candidates().
+ */
+void host_taint(struct mbd_host *h, int64_t job_id)
 {
-    LL_DEBUG("enter job=%ld", job->job_id);
-    assert(job->state == JOB_RUNNING);
-    assert(job->list_id == JOB_LIST_RUN);
-
-    struct mbd_host *h = job->run_hosts[0];
-    int sbd_chan = h->sbd_chan;
-
-    LL_ERRX("job=%ld rejected by sbd=%s, returning to pending", job->job_id,
-           chan_addr_str(sbd_chan));
-
-    /* sbd rejects only before fork, on its own failures: job dir,
-     * state dir, script, namespace, fork. Taint the host so the
-     * next dispatch goes elsewhere, see mark_candidates().
-     */
     h->state |= HOST_TAINTED;
     h->taint_time = time(NULL);
     LL_INFO("host=%s tainted for %d secs by job=%ld reject", h->net.name,
-            TAINT_TIME, job->job_id);
+            TAINT_TIME, job_id);
+}
+
+/* Undo the dispatch: release what the job held and put it back on the
+ * pending list. A rejected job, or a job on every host once all its
+ * hosts are done after a reject or a lost job, see every_host_done().
+ */
+void job_requeue(struct job_data *job)
+{
+    LL_DEBUG("enter job=%ld", job->job_id);
+    assert(job->state == JOB_RUNNING || job->state == JOB_SUSPENDED);
+    assert(job->list_id == JOB_LIST_RUN);
 
     reset_host_resources(job);
     token_pool_release(job);
@@ -491,15 +498,14 @@ static void mbd_job_reject_dispatch(struct job_data *job)
     mbd_assert_counters();
 
     event_job_pend(job);
+}
 
-    LL_INFO("job=%ld returned to pending after sbd reject from=%s",
-            job->job_id, chan_addr_str(sbd_chan));
-
-    /* Now ack the new job reply
-     */
+/* ack a BATCH_NEW_JOB_REPLY, a pid or a reject: sbd stops resending */
+void job_reply_ack(struct mbd_host *host, int64_t job_id)
+{
     struct wire_job_ack ack;
     memset(&ack, 0, sizeof(ack));
-    ack.job_id = job->job_id;
+    ack.job_id = job_id;
     ack.ack_op = BATCH_NEW_JOB_REPLY;
 
     struct protocol_header hdr;
@@ -507,11 +513,33 @@ static void mbd_job_reject_dispatch(struct job_data *job)
     hdr.operation = BATCH_NEW_JOB_REPLY_ACK;
     hdr.status = MBD_OK;
 
-    if (enqueue_signed(sbd_chan, &hdr, &ack, LL_BUFSIZ_1K,
+    if (enqueue_signed(host->sbd_chan, &hdr, &ack, LL_BUFSIZ_1K,
                        (bool_t(*)(XDR *, void *)) xdr_wire_job_ack) < 0) {
-        LL_ERR("job=%ld enqueue_payload failed", job->job_id);
+        LL_ERR("job=%ld enqueue_payload failed", job_id);
         return;
     }
+}
+
+// Undo the optimistic dispatch to sbd. Running jobs got back to pending.
+static void mbd_job_reject_dispatch(struct job_data *job)
+{
+    LL_DEBUG("enter job=%ld", job->job_id);
+    assert(job->state == JOB_RUNNING);
+    assert(job->list_id == JOB_LIST_RUN);
+
+    struct mbd_host *h = job->run_hosts[0];
+    int sbd_chan = h->sbd_chan;
+
+    LL_ERRX("job=%ld rejected by sbd=%s, returning to pending", job->job_id,
+           chan_addr_str(sbd_chan));
+
+    host_taint(h, job->job_id);
+    job_requeue(job);
+
+    LL_INFO("job=%ld returned to pending after sbd reject from=%s",
+            job->job_id, chan_addr_str(sbd_chan));
+
+    job_reply_ack(h, job->job_id);
 }
 
 void reset_host_resources(struct job_data *job)
@@ -549,6 +577,49 @@ void reset_host_resources(struct job_data *job)
                  h->res.free_storage_mb, gpu_ids_count_free(&h->res.gpu),
                  h->num_jobs);
     }
+}
+
+/* The rank of host n in the job, the index in run_hosts[], if the sbd
+ * of n runs the job, else -1. A job on every host runs on all its
+ * hosts, any other job on its first host only.
+ */
+int job_sbd_rank(const struct job_data *job, const struct mbd_host *n)
+{
+    if (job->run_nhosts <= 0)
+        return -1;
+
+    if (!job_every_host(job)) {
+        if (job->run_hosts[0] == n)
+            return 0;
+        return -1;
+    }
+
+    for (int i = 0; i < job->run_nhosts; i++) {
+        if (job->run_hosts[i] == n)
+            return i;
+    }
+
+    return -1;
+}
+
+/* 1 if the sbd of every host running the job is connected. A host of
+ * a job on every host that is done does not count. */
+int job_hosts_connected(const struct job_data *job)
+{
+    if (!job_every_host(job)) {
+        if (job->run_hosts[0]->sbd_chan < 0)
+            return 0;
+        return 1;
+    }
+
+    for (int i = 0; i < job->run_nhosts; i++) {
+        if (job->rank_done[i])
+            continue;
+        if (job->run_hosts[i]->sbd_chan < 0)
+            return 0;
+    }
+
+    return 1;
 }
 
 static int dep_resolve_job(int64_t job_id, void *ctx)
@@ -1196,6 +1267,20 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
         return;
     }
 
+    /* a job on every host: one reply per host, see everyhost.c. A
+     * finished one falls through, killed by bkill -s 9 */
+    if (job_every_host(job) && job->list_id == JOB_LIST_RUN) {
+        every_host_reply(job, host, &r, hdr->status);
+        return;
+    }
+    /* back to pending after every host was done, a resent reply */
+    if (job_every_host(job) && job->list_id == JOB_LIST_PEND) {
+        LL_INFO("job=%ld pending, reply from sbd=%s acked and ignored",
+                r.job_id, host->net.name);
+        job_reply_ack(host, r.job_id);
+        return;
+    }
+
     // Something went really wrong
     if (r.state == JOB_PENDING) {
         /* sbd rejected a job that bkill -s 9 already finished, the
@@ -1249,30 +1334,74 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
         event_job_fork(job);
     }
 
-    struct wire_job_ack ack;
-    memset(&ack, 0, sizeof(ack));
-    ack.job_id = r.job_id;
-    ack.ack_op = BATCH_NEW_JOB_REPLY;
-
-    struct protocol_header rep_hdr;
-    init_protocol_header(&rep_hdr);
-    rep_hdr.operation = BATCH_NEW_JOB_REPLY_ACK;
-    rep_hdr.status = MBD_OK;
-
-    if (enqueue_signed(host->sbd_chan, &rep_hdr, &ack, LL_BUFSIZ_1K,
-                       (bool_t(*)(XDR *, void *)) xdr_wire_job_ack) < 0) {
-        LL_ERR("job=%ld enqueue_payload failed", r.job_id);
-        return;
-    }
+    job_reply_ack(host, r.job_id);
 
     LL_INFO("job=%ld pid=%d acked duplicate=%d", r.job_id, r.pid, duplicate);
 
 }
 
+/* The job ended, every host it ran on reported its finish, or its one
+ * host did: release what it held, DONE or EXIT, finished list. The
+ * caller set exit_status. failed: non zero, the job is EXIT. usage:
+ * what sbd reported, summed over the hosts of a job on every host.
+ */
+void job_end(struct job_data *job, int failed,
+             const struct wire_job_finish *usage)
+{
+    assert((job->state == JOB_RUNNING) || (job->state == JOB_SUSPENDED));
+
+    job->end_time = time(NULL);
+
+    LL_INFO("job=%ld usage mem=%luMB swap=%luMB cpu=%.2fs", job->job_id,
+            usage->mem_mb, usage->swap_mb, usage->cpu_time);
+
+    // this function depends on the state of the job not
+    // being DONE|EXIT yet
+    reset_host_resources(job);
+    token_pool_release(job);
+
+    // Update the queue counters before resetting the job state
+    if (job->state == JOB_RUNNING)
+        job->queue->num_run--;
+
+    if (job->state == JOB_SUSPENDED)
+        job->queue->num_susp--;
+
+    job->queue->num_cpus_used -= job->res.num_cpus * job->run_nhosts;
+    job->queue->num_hosts_used -= job->run_nhosts;
+    job->queue->num_jobs--;
+
+    if (failed == 0)
+        job->state = JOB_DONE;
+    else
+        job->state = JOB_EXITED;
+
+    job_move_list(job, &run_jobs_list, &finish_jobs_list, JOB_LIST_FINISH);
+    job_array_element_finished(job);
+
+    LL_INFO("job=%ld finish acked state=%s", job->job_id,
+            job_state_str(job->state));
+
+    // We free the job only when we compact the events file
+    event_job_finish(job);
+    if (job_write_usage(job, usage) < 0) {
+        LL_ERR("job=%ld failed job_write_usage", job->job_id);
+    }
+
+    LL_DEBUG("queue=%s num_pend=%d num_run=%d num_susp=%d", job->queue->name,
+             job->queue->num_pend, job->queue->num_run, job->queue->num_susp);
+
+    // debug code
+    mbd_assert_counters();
+
+    if (job_is_service(job))
+        service_instance_finish(job->svc_inst);
+}
+
 /* Tell sbd it can forget the finish of job_id: mbd took it, or will
  * never need it. Only an orphan is not acked, it needs its finish
  * when the config is fixed. */
-static void job_finish_ack(struct mbd_host *n, int64_t job_id)
+void job_finish_ack(struct mbd_host *n, int64_t job_id)
 {
     struct wire_job_ack ack;
     memset(&ack, 0, sizeof(ack));
@@ -1344,10 +1473,17 @@ void mbd_job_finish(struct mbd_host *n, XDR *xdrs)
         return;
     }
 
-    if (job->run_hosts[0] != n) {
+    if (job_sbd_rank(job, n) < 0) {
         LL_ERRX("job=%ld was not dispatched to sbd=%s, finish ignored",
                 job->job_id, n->net.name);
         job_finish_ack(n, f.job_id);
+        return;
+    }
+
+    /* a job on every host: one finish per host, see everyhost.c. A
+     * finished one falls through, killed by bkill -s 9 */
+    if (job_every_host(job) && job->list_id == JOB_LIST_RUN) {
+        every_host_finish(job, n, &f);
         return;
     }
 
@@ -1360,56 +1496,8 @@ void mbd_job_finish(struct mbd_host *n, XDR *xdrs)
     }
 
     if (duplicate == 0) {
-        // run the assert only the first time sbd is reporting job finished
-        assert((job->state == JOB_RUNNING) || (job->state == JOB_SUSPENDED));
-
-        job->end_time = time(NULL);
         job->exit_status = f.exit_status;
-
-        LL_INFO("job=%ld usage mem=%luMB swap=%luMB cpu=%.2fs", f.job_id,
-                f.mem_mb, f.swap_mb, f.cpu_time);
-
-        // this function depends on the state of the job not
-        // being DONE|EXIT yet
-        reset_host_resources(job);
-        token_pool_release(job);
-
-        // Update the queue counters before resetting the job state
-        if (job->state == JOB_RUNNING)
-            job->queue->num_run--;
-
-        if (job->state == JOB_SUSPENDED)
-            job->queue->num_susp--;
-
-        job->queue->num_cpus_used -= job->res.num_cpus * job->run_nhosts;
-        job->queue->num_hosts_used -= job->run_nhosts;
-        job->queue->num_jobs--;
-
-        if (f.state == 0)
-            job->state = JOB_DONE;
-        else
-            job->state = JOB_EXITED;
-
-        job_move_list(job, &run_jobs_list, &finish_jobs_list, JOB_LIST_FINISH);
-        job_array_element_finished(job);
-
-        LL_INFO("job=%ld finish acked state=%s", f.job_id,
-                job_state_str(job->state));
-
-        // We free the job only when we compact the events file
-        event_job_finish(job);
-        if (job_write_usage(job, &f) < 0) {
-            LL_ERR("job=%ld failed job_write_usage", job->job_id);
-        }
-
-        LL_DEBUG("queue=%s num_pend=%d num_run=%d num_susp=%d", job->queue->name,
-                 job->queue->num_pend, job->queue->num_run, job->queue->num_susp);
-
-        // debug code
-        mbd_assert_counters();
-
-        if (job_is_service(job))
-            service_instance_finish(job->svc_inst);
+        job_end(job, f.state, &f);
     }
 
     job_finish_ack(n, f.job_id);
@@ -2160,6 +2248,12 @@ int jobs_signal(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
 
 int signal_running_job(struct job_data *job, const struct wire_job_sig *ws)
 {
+    /* a job on every host: the signal goes to every host */
+    if (job_every_host(job)) {
+        int cc = every_host_signal(job, ws);
+        return cc;
+    }
+
     if (job->run_hosts[0]->sbd_chan < 0) {
         LL_INFO("job=%ld unknown on disconnected host=%s cannot signal it",
                 job->job_id, job->run_hosts[0]->net.name);
@@ -2314,6 +2408,12 @@ void jobs_pid_timeout_check(void)
          e = e->next) {
         struct job_data *job = (struct job_data *) e;
         struct mbd_host *h = job->run_hosts[0];
+
+        /* a job on every host waits for a pid from each host */
+        if (job_every_host(job)) {
+            every_host_pid_timeout(job, now);
+            continue;
+        }
 
         if (job->state != JOB_RUNNING || job->pid != 0)
             continue;

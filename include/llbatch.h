@@ -22,6 +22,9 @@ enum job_state {
                       * service, host or token pool missing from the
                       * config, it is frozen until the config is fixed */
     JOB_UNKNOWN,     /* SBD unavailable, actual state cannot be determined */
+    JOB_ENDING,      /* reporting state: a job on every host, RUN, mbd
+                      * decided it ends and waits for every host to
+                      * report its finish */
 };
 
 /* These are the classical unix job exit status values
@@ -75,6 +78,7 @@ enum host_stat {
 #define JOB_FLAG_ARRAY 0x04
 #define JOB_FLAG_SERVICE 0x08
 #define JOB_FLAG_RELOCATABLE 0x10 /* may be redispatched after it finishes */
+#define JOB_FLAG_EVERY_HOST 0x20  /* the job script runs on every host */
 
 struct job_submit {
     char *name;          /* --name        */

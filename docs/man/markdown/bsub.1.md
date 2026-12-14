@@ -66,8 +66,9 @@ desktop session or display server are not propagated.
 
 **-g**, **--gpus** *n*
 :   Request *n* GPUs per host. Default is 0. With **--nhosts** above 1
-    the job gets no **CUDA_VISIBLE_DEVICES**: run it with **--exclusive**
-    and all the GPUs of each host, see **llb.hosts**(5).
+    and without **--every-host** the job gets no
+    **CUDA_VISIBLE_DEVICES**: run it with **--exclusive** and all the
+    GPUs of each host, see **llb.hosts**(5).
 
 **-G**, **--gpu-model** *name*
 :   Require a specific GPU model, as defined in llb.hosts. Example:
@@ -77,6 +78,18 @@ desktop session or display server are not propagated.
 **-x**, **--exclusive**
 :   Run the job in exclusive mode. The host is not shared with other
     jobs for the duration of this job.
+
+**-E**, **--every-host**
+:   Run the command on every host of the job, one copy per host, each
+    in the job cgroup of its host, not on the first host only. Each
+    copy gets **LL_HEAD_HOST**, **LL_HOST_RANK** and **LL_NHOSTS**,
+    and with **--gpus** its own **CUDA_VISIBLE_DEVICES**. All or
+    nothing: the job is **RUN** once every host started it, **DONE**
+    if every copy exits 0. When a copy exits non-zero the others are
+    killed and the job is **EXIT**; when a host rejects the job the
+    others are killed and the job goes back to **PEND**. While
+    **mbd** waits for every host to report, **bjobs** shows
+    **ENDING**.
 
 ## Cluster resources
 

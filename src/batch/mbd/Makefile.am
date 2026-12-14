@@ -9,7 +9,7 @@ LDADD = $(COMMON_LIBS)
 
 sbin_PROGRAMS = mbd
 mbd_SOURCES = mbd.c conf.c  sched.c events.c net.c dispatch.c job.c \
-	      sbd.c admin.c service.c
+	      sbd.c admin.c service.c everyhost.c
 
 mbd_DEPENDENCIES = $(COMMON_LIBS)
 

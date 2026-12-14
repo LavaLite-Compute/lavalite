@@ -75,6 +75,9 @@ Jobs are displayed in a table with the following columns:
 - **EXIT** — completed with non-zero exit status
 - **SUSP** — suspended job
 - **HELD** — held job, not eligible for dispatch
+- **ENDING** — a job on every host (**bsub --every-host**) that ends:
+  a host exited non-zero or rejected the job, the others were killed,
+  **mbd** waits for every host to report its finish
 - **UNKNOWN** — job state cannot currently be determined
 - **ORPHAN** — the job references a queue, service, host or token
   pool no longer in the configuration; it is frozen until the configuration is fixed

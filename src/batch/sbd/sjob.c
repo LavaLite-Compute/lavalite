@@ -39,6 +39,7 @@ static struct sbd_job *sbd_job_create(const struct wire_job_start *ws)
     job->gid = (gid_t) ws->gid;
     job->umask = ws->umask;
     job->flags = ws->flags;
+    job->host_rank = ws->host_rank;
     job->ncpus = ws->ncpus;
     job->mem_mb = ws->mem_mb;
     job->app_port = ws->app_port;  /* ext_port is picked by snamespace_setup() */
@@ -171,17 +172,50 @@ static int set_job_env(const struct sbd_job *job)
     if (setenv("LL_FIRST_HOST", first_host, 1) < 0)
         return -1;
 
-    /* LL_HOSTS: scheduler allocation string "hostA 4,hostB 4" */
+    /* LL_HOSTS: scheduler allocation string "hostA:4,hostB:4" */
     if (job->hosts[0] != 0) {
         if (setenv("LL_HOSTS", job->hosts, 1) < 0)
             return -1;
     }
 
-    /* CUDA_VISIBLE_DEVICES, on a job of one host only: the processes a
-     * multi-host job starts on its other hosts would not get it, and
+    /* LL_HEAD_HOST, LL_HOST_RANK, LL_NHOSTS: the first host of the
+     * allocation, this host's index in it, the number of hosts */
+    if (job->hosts[0] != 0) {
+        char head[MAXHOSTNAMELEN];
+        size_t n = strcspn(job->hosts, ":,");
+        if (n >= sizeof(head))
+            n = sizeof(head) - 1;
+        memcpy(head, job->hosts, n);
+        head[n] = 0;
+        if (setenv("LL_HEAD_HOST", head, 1) < 0)
+            return -1;
+
+        snprintf(val, sizeof(val), "%d", job->host_rank);
+        if (setenv("LL_HOST_RANK", val, 1) < 0)
+            return -1;
+
+        int nhosts = 1;
+        for (const char *p = job->hosts; *p != 0; p++) {
+            if (*p == ',')
+                nhosts++;
+        }
+        snprintf(val, sizeof(val), "%d", nhosts);
+        if (setenv("LL_NHOSTS", val, 1) < 0)
+            return -1;
+    }
+
+    /* CUDA_VISIBLE_DEVICES: the ids mbd assigned on this host. A job
+     * of one host, or a job on every host, each host gets its own. A
+     * multi-host job started on its first host only does not get it:
+     * the processes it starts on its other hosts would not see it, and
      * the ids of the first host mean nothing there. Such a job runs
      * exclusive and uses all the gpus, see llb.hosts(5) */
-    if (job->gpu_assigned[0] != 0 && strchr(job->hosts, ',') == NULL) {
+    int own_gpus = 0;
+    if (strchr(job->hosts, ',') == NULL)
+        own_gpus = 1;
+    if (job->flags & JOB_FLAG_EVERY_HOST)
+        own_gpus = 1;
+    if (job->gpu_assigned[0] != 0 && own_gpus) {
         if (setenv("CUDA_VISIBLE_DEVICES", job->gpu_assigned, 1) < 0)
             return -1;
     }

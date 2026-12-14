@@ -109,7 +109,8 @@ struct wire_job_start {
     int32_t app_port;         /* service jobs: service's internal listen port */
     char token_env[LL_BUFSIZ_64]; /* service jobs: env name for token */
     char token[LL_BUFSIZ_64];     /* service jobs: instance token */
-    struct wire_job_script script;   /* job script, encoded last */
+    int32_t host_rank;  /* index of the receiving host in hosts, 0..N-1 */
+    struct wire_job_script script;   /* job script */
 };
 
 /* job finish sbd -> mbd

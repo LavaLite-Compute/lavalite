@@ -56,6 +56,8 @@ struct sbd_job {
     gid_t gid;
     uint32_t umask;
     int32_t flags;
+    int32_t host_rank;  /* this host in hosts, 0..N-1, not persisted:
+                         * only the environment at exec needs it */
     int32_t ncpus;
     uint64_t mem_mb;
 

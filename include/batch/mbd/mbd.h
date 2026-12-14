@@ -23,6 +23,15 @@ enum job_list_id {
     JOB_LIST_ORPHAN, /* frozen, see replay_mark_orphans() */
 };
 
+/* why a job on every host ends before all its hosts finished on their
+ * own, see every_host_end() */
+enum job_end {
+    END_NONE = 0,
+    END_EXIT, /* a host exited non zero: kill the others, then EXIT */
+    END_PEND, /* a host rejected the job or lost it: kill the others,
+               * then back to pending */
+};
+
 // mbd_die exit value
 enum mbd_exit {
     MBD_EXIT_CONF = 200,
@@ -103,6 +112,16 @@ struct job_data {
     struct job_resources res; /* requested at submit */
     int run_nhosts;           /* the number of hosts where the job will run */
     struct mbd_host **run_hosts;
+    /* a job on every host: one slot per rank, the index in run_hosts[],
+     * allocated with it, see job_ranks_alloc(). Unused otherwise. */
+    pid_t *rank_pid;  /* 0: no pid from that host yet */
+    int *rank_exit;   /* wait status the host reported */
+    int *rank_done;   /* host finished, rejected or lost the job */
+    int ranks_forked; /* hosts that sent their pid */
+    int ranks_done;   /* hosts done, the job ends when all are */
+    enum job_end ending;
+    struct job_res_usage usage; /* cpu summed, memory and swap the peak
+                                 * of any host */
     char gpu_assigned[LL_BUFSIZ_64];
     int64_t array_id;    /* 0 = ordinary job */
     int32_t array_index; /* valid only when array_id != 0 */
@@ -431,6 +450,26 @@ int32_t mbd_sbd_route(struct mbd_host *);
 int mbd_sbd_disconnect(struct mbd_host *);
 void mbd_new_job_reply(struct mbd_host *, XDR *, struct protocol_header *);
 void mbd_job_missing(struct mbd_host *, XDR *);
+void job_reply_ack(struct mbd_host *, int64_t);
+void job_finish_ack(struct mbd_host *, int64_t);
+void job_end(struct job_data *, int, const struct wire_job_finish *);
+void job_requeue(struct job_data *);
+void host_taint(struct mbd_host *, int64_t);
+int job_sbd_rank(const struct job_data *, const struct mbd_host *);
+int job_hosts_connected(const struct job_data *);
+
+/* everyhost.c, bsub --every-host */
+int job_every_host(const struct job_data *);
+int job_ranks_alloc(struct job_data *);
+void job_ranks_free(struct job_data *);
+void job_ranks_reset(struct job_data *);
+void every_host_reply(struct job_data *, struct mbd_host *,
+                      const struct wire_job_reply *, int);
+void every_host_finish(struct job_data *, struct mbd_host *,
+                       const struct wire_job_finish *);
+void every_host_missing(struct job_data *, struct mbd_host *);
+int every_host_signal(struct job_data *, const struct wire_job_sig *);
+void every_host_pid_timeout(struct job_data *, time_t);
 
 // debug counters
 void mbd_assert_counters(void);

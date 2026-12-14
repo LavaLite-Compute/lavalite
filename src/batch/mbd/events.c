@@ -703,6 +703,11 @@ static struct job_data *replay_alloc(const struct log_job_new *e)
         job_free(job);
         return NULL;
     }
+    if (job_ranks_alloc(job) < 0) {
+        LL_ERR("calloc ranks with num_hosts=%d failed", job->res.num_hosts);
+        job_free(job);
+        return NULL;
+    }
 
     job_replay_deps(job, e->depend_cond);
     job->deps_done = e->deps_done;
@@ -882,6 +887,13 @@ static void replay_job_fork(const struct event_rec *rec)
     }
     job->pid = (pid_t) e.job_pid;
     job->fork_time = e.fork_time;
+    /* a job on every host: the log has the first host's pid only, the
+     * others resend theirs when their sbd registers, see
+     * build_sbd_run_list() */
+    if (job_every_host(job)) {
+        job->rank_pid[0] = job->pid;
+        job->ranks_forked = 1;
+    }
     /* first fork, unless compaction already restored it in JOB_NEW */
     if (job->run_start == 0)
         job->run_start = e.fork_time;

@@ -34,8 +34,14 @@ static void job_data_to_wire(const struct job_data *job,
      * know whether the process is still running, suspended, or gone.
      */
     if ((w->state == JOB_RUNNING || w->state == JOB_SUSPENDED)
-        && job->run_hosts[0]->sbd_chan < 0)
+        && !job_hosts_connected(job))
         w->state = JOB_UNKNOWN;
+    /*
+     * ENDING is a reporting state too: a job on every host that mbd
+     * decided ends, waiting for every host to report its finish.
+     */
+    if (w->state == JOB_RUNNING && job->ending != END_NONE)
+        w->state = JOB_ENDING;
     w->exit_status = job->exit_status;
     w->priority = job->priority;
     w->pend_reason = job->pend_reason;

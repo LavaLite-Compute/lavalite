@@ -26,7 +26,11 @@ static int build_sbd_run_list(struct mbd_host *n,
 
     for (e = run_jobs_list.head; e != NULL; e = e->next) {
         struct job_data *job = (struct job_data *) e;
-        if (job->run_hosts[0] != n)
+        int rank = job_sbd_rank(job, n);
+        if (rank < 0)
+            continue;
+        /* a host done with a job on every host forgot it */
+        if (job_every_host(job) && job->rank_done[rank])
             continue;
         count++;
     }
@@ -45,13 +49,20 @@ static int build_sbd_run_list(struct mbd_host *n,
     int i = 0;
     for (e = run_jobs_list.head; e != NULL; e = e->next) {
         struct job_data *job = (struct job_data *) e;
-        if (job->run_hosts[0] != n)
+        int rank = job_sbd_rank(job, n);
+        if (rank < 0)
             continue;
+        pid_t pid = job->pid;
+        if (job_every_host(job)) {
+            if (job->rank_done[rank])
+                continue;
+            pid = job->rank_pid[rank];
+        }
         /* sbd syncs up on this list, restart the pid wait */
-        if (job->pid == 0)
+        if (pid == 0)
             job->pid_wait_time = now;
         reg_ack->jobs[i].job_id = job->job_id;
-        reg_ack->jobs[i].pid = (int32_t) job->pid;
+        reg_ack->jobs[i].pid = (int32_t) pid;
         i++;
     }
 
@@ -402,6 +413,23 @@ int mbd_dispatch_job(struct job_data *job)
         return -1;
     }
 
+    /* a job on every host goes to every host, all or nothing: every
+     * sbd must be there. The plan picks connected hosts only, see
+     * mark_candidates(). */
+    int every = job_every_host(job);
+    int nsend = 1;
+    if (every) {
+        nsend = job->run_nhosts;
+        for (int i = 0; i < nsend; i++) {
+            if (job->run_hosts[i]->sbd_chan < 0) {
+                LL_ERRX("job=%ld host=%s sbd not connected", job->job_id,
+                        job->run_hosts[i]->net.name);
+                return -1;
+            }
+        }
+        job_ranks_reset(job);
+    }
+
     struct wire_job_start ws;
     memset(&ws, 0, sizeof(ws));
 
@@ -446,7 +474,7 @@ int mbd_dispatch_job(struct job_data *job)
 
     build_hosts_str(job, ws.hosts, sizeof(ws.hosts));
 
-    if (job->res.num_gpus > 0) {
+    if (job->res.num_gpus > 0 && !every) {
         struct mbd_gpu *g = &h->res.gpu;
         build_gpu_assigned_str(g, job->res.num_gpus, ws.gpu_assigned,
                                sizeof(ws.gpu_assigned));
@@ -466,15 +494,42 @@ int mbd_dispatch_job(struct job_data *job)
     hdr.operation = BATCH_NEW_JOB;
     hdr.status = MBD_OK;
 
-    /* buffer size: fixed struct + script payload + XDR overhead */
-    size_t bufsz = PACKET_HEADER_SIZE
-        + xdr_sizeof((xdrproc_t)xdr_wire_job_start, &ws);
+    /* one message per host for a job on every host, each with its rank
+     * and the gpu ids assigned on that host. gpu_assigned of the job
+     * names the first host's */
+    for (int i = 0; i < nsend; i++) {
+        struct mbd_host *rh = job->run_hosts[i];
 
-    if (enqueue_signed(h->sbd_chan, &hdr, &ws, bufsz,
-                       (bool_t(*)(XDR *, void *)) xdr_wire_job_start) < 0) {
-        LL_ERRX("job=%ld enqueue_payload failed", job->job_id);
-        free(ws.script.data);
-        return -1;
+        ws.host_rank = i;
+        if (job->res.num_gpus > 0 && every) {
+            build_gpu_assigned_str(&rh->res.gpu, job->res.num_gpus,
+                                   ws.gpu_assigned, sizeof(ws.gpu_assigned));
+            if (i == 0)
+                ll_strlcpy(job->gpu_assigned, ws.gpu_assigned,
+                           sizeof(job->gpu_assigned));
+        }
+
+        /* buffer size: fixed struct + script payload + XDR overhead */
+        size_t bufsz = PACKET_HEADER_SIZE
+            + xdr_sizeof((xdrproc_t)xdr_wire_job_start, &ws);
+
+        if (enqueue_signed(rh->sbd_chan, &hdr, &ws, bufsz,
+                           (bool_t(*)(XDR *, void *)) xdr_wire_job_start) < 0) {
+            LL_ERRX("job=%ld host=%s enqueue_payload failed", job->job_id,
+                    rh->net.name);
+            /* nothing sent yet, the job stays pending */
+            if (i == 0) {
+                free(ws.script.data);
+                return -1;
+            }
+            /* the others got it: this host never sends its pid, the
+             * pid timeout drops its sbd, which then reports the job
+             * missing, see every_host_missing() */
+            continue;
+        }
+
+        LL_INFO("job=%ld rank=%d sent to host=%s", job->job_id, i,
+                rh->net.name);
     }
 
     free(ws.script.data);
@@ -522,9 +577,15 @@ void mbd_job_missing(struct mbd_host *n, XDR *xdrs)
                 job->job_id, n->net.name);
         return;
     }
-    if (job->run_nhosts <= 0 || job->run_hosts[0] != n) {
+    if (job_sbd_rank(job, n) < 0) {
         LL_ERRX("job=%ld missing report from wrong host=%s", s.job_id,
                 n->net.name);
+        return;
+    }
+
+    /* a job on every host lost on one host, see everyhost.c */
+    if (job_every_host(job)) {
+        every_host_missing(job, n);
         return;
     }
 
