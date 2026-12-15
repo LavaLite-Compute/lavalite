@@ -2,8 +2,9 @@
 #
 # jload - LavaLite job load generator, run by an ordinary user.
 #
-# For --seconds it submits plain, array and dependent jobs with random
-# cpus, hosts and gpus, bkills some of its own jobs, and stops and
+# For --seconds it submits plain, array, dependent and every-host jobs
+# with random cpus, hosts and gpus, bkills some of its own jobs, and
+# stops and
 # continues some: a pending job is held, a running one suspended.
 # Then it waits
 # until bjobs -a accounts for every job it submitted: DONE, EXIT, or
@@ -14,7 +15,10 @@
 #
 # Then it checks the history of --hist-check random jobs with bhist:
 # event times never go back, a fork follows a dispatch, and the
-# status is the one of the last Finished event. A job's events can be
+# status is the one of the last Finished event. For a job on every host,
+# of its last run: every rank forked once, done at most once and never
+# before its fork, DONE only when every rank was done exit 0. A job's
+# events can be
 # spread over several manifest archives, this is what keeps bhist
 # honest about it.
 #
@@ -38,6 +42,12 @@ TIMEOUT = 5.0  # seconds for any single command
 
 # short commands, false and true exercise the EXIT and DONE paths
 JOB_CMDS = ["sleep 1", "sleep 2", "sleep 10", "sleep 20", "false", "true"]
+
+# for jobs on every host: all ranks done, or rank 1 exits 3 and the
+# others go on. bsub joins the words with spaces into the job script,
+# the shell runs the line on every host
+EVERY_CMDS = ["sleep 5", "sleep 15",
+              "[ $LL_HOST_RANK = 1 ] && exit 3; sleep 10"]
 
 
 def log(msg):
@@ -63,11 +73,14 @@ def jobid_of(txt):
     return int(m.group(1)) if m else None
 
 
-def bsub(args, extra, cmd_str):
-    """Submit one job, return its id or None. extra: list of bsub flags."""
+def bsub(args, extra, cmd_str, nhosts=0):
+    """Submit one job, return its id or None. extra: list of bsub flags,
+    nhosts 0 for a random one."""
+    if nhosts == 0:
+        nhosts = random.randint(1, args.max_nhosts)
     cmd = ["bsub", "-o", "/dev/null", "-e", "/dev/null",
            "--cpus", str(random.randint(1, args.max_cpus)),
-           "--nhosts", str(random.randint(1, args.max_nhosts))]
+           "--nhosts", str(nhosts)]
     gpus = random.randint(0, args.max_gpus)
     if gpus > 0:
         cmd += ["--gpus", str(gpus)]
@@ -123,6 +136,11 @@ def active_elements(array_id):
 EVENT_RE = re.compile(r"^\s+(?:Submitted:\s+)?([A-Z][a-z]{2} +\d+ "
                       r"\d\d:\d\d:\d\d)\s+(.*)$")
 
+# "Forked  rank 1 on sim5  pid: 62137"
+FORK_RE = re.compile(r"^Forked\s+rank (\d+) on ")
+# "Host done  rank 1 on sim5 exit exit_status: 768 ..."
+DONE_RE = re.compile(r"^Host done\s+rank (\d+) on \S+ (\w+) ")
+
 
 def hist_errors(jid):
     """
@@ -135,10 +153,14 @@ def hist_errors(jid):
 
     year = time.strftime("%Y")
     status = re.search(r"Status <(\w+)>", cp.stdout).group(1)
+    m = re.search(r"(\d+) host\(s\)", cp.stdout)
+    nhosts = int(m.group(1)) if m else 0
     errors = []
     last = None
     dispatched = False
     finished = None
+    forked = set()    # ranks of the last run
+    done = {}         # rank -> done or exit, of the last run
 
     for line in cp.stdout.splitlines():
         m = EVENT_RE.match(line)
@@ -152,9 +174,30 @@ def hist_errors(jid):
         last = t
         if what.startswith("Dispatched"):
             dispatched = True
+            forked = set()
+            done = {}
         elif what.startswith("Forked") and not dispatched:
             errors.append(f"forked before dispatched: {line.strip()}")
-        elif what.startswith("Finished"):
+
+        fm = FORK_RE.match(what)
+        if fm:
+            r = int(fm.group(1))
+            if r in forked:
+                errors.append(f"rank {r} forked twice: {line.strip()}")
+            if nhosts > 0 and r >= nhosts:
+                errors.append(f"rank {r} of {nhosts} hosts: {line.strip()}")
+            forked.add(r)
+        dm = DONE_RE.match(what)
+        if dm:
+            r = int(dm.group(1))
+            if r not in forked:
+                errors.append(f"rank {r} done before forked: "
+                              f"{line.strip()}")
+            if r in done:
+                errors.append(f"rank {r} done twice: {line.strip()}")
+            done[r] = dm.group(2)
+
+        if what.startswith("Finished"):
             st = re.search(r"state: (\w+)", what)
             finished = st.group(1) if st else "?"
 
@@ -162,6 +205,16 @@ def hist_errors(jid):
         errors.append(f"no Finished event, status {status}")
     elif status != finished:
         errors.append(f"status {status} but last Finished {finished}")
+
+    # a job on every host: DONE needs every rank forked and done 0. EXIT
+    # can miss Host done lines: bkill -s 9 ends a job with a rank on a
+    # host that is down
+    if len(forked) > 1 and finished == "DONE":
+        if len(forked) != nhosts:
+            errors.append(f"DONE with {len(forked)} of {nhosts} ranks forked")
+        for r in sorted(forked):
+            if done.get(r) != "done":
+                errors.append(f"DONE but rank {r} {done.get(r, 'not done')}")
     return errors
 
 
@@ -203,6 +256,10 @@ def main():
                     help="submit an array every N seconds, 0 off")
     ap.add_argument("--array-size", type=int, default=5,
                     help="elements per array")
+    ap.add_argument("--every-every", type=int, default=0,
+                    help="submit a job on every host, --every-host on 2 "
+                         "to max(2, --max-nhosts) hosts, every N seconds, "
+                         "0 off")
     ap.add_argument("--dep-every", type=int, default=0,
                     help="submit a job depending on the last plain job "
                          "every N seconds, 0 off")
@@ -233,6 +290,7 @@ def main():
     nfail = 0
     nbkill = 0
     nhold = 0
+    nevery = 0
     stopped = {}      # job id -> cont time
 
     t0 = time.monotonic()
@@ -240,6 +298,7 @@ def main():
     next_submit = t0
     next_array = t0 + args.array_every
     next_dep = t0 + args.dep_every
+    next_every = t0 + args.every_every
     next_bkill = t0 + args.bkill_every
     next_hold = t0 + args.hold_every
 
@@ -267,6 +326,19 @@ def main():
                 log(f"submit array <{aid}> size={args.array_size} "
                     f"cmd={cmd_str}")
             next_array += args.array_every
+
+        if args.every_every > 0 and now >= next_every:
+            cmd_str = random.choice(EVERY_CMDS)
+            nh = random.randint(2, max(2, args.max_nhosts))
+            jid = bsub(args, ["--every-host"], cmd_str, nhosts=nh)
+            if jid is None:
+                nfail += 1
+            else:
+                jobids.append(jid)
+                nevery += 1
+                log(f"submit job <{jid}> every host nhosts={nh} "
+                    f"cmd={cmd_str}")
+            next_every += args.every_every
 
         if args.dep_every > 0 and now >= next_dep:
             if last_plain is not None:
@@ -375,7 +447,8 @@ def main():
             ok = False
 
     log(f"done seconds={args.seconds} jobs={len(jobids)} "
-        f"arrays={len(array_ids)} bsub_fail={nfail} bkill={nbkill} "
+        f"arrays={len(array_ids)} every={nevery} bsub_fail={nfail} "
+        f"bkill={nbkill} "
         f"hold={nhold} "
         f"hist_checked={nhist} hist_bad={nhist_bad} "
         f"result={'ok' if ok else 'FAIL'}")

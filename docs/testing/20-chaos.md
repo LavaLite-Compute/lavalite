@@ -72,8 +72,13 @@ Window 2, maria:
 
 ```sh
 jload --seconds 1800 --submit-every 3 --max-cpus 2 --max-nhosts 2 \
-      --max-gpus 1
+      --max-gpus 1 --every-every 11
 ```
+
+`--every-every` submits a job on every host of 2 to `--max-nhosts`
+hosts: all its copies succeed, or rank 1 exits 3 and the others go
+on. With an `sbd` killed or frozen under one of its ranks, `mbd`
+restarted with ranks half done, `bkill` in any state.
 
 Window 3, sofia:
 
@@ -99,7 +104,9 @@ their jobs and instances, `sload` at most its run limit.
   is a crash, logged as `FAIL core <host>:<path>` when found.
 - `bhosts` shows every host `ok`, `bjobs` run by the administrator no
   `UNKNOWN` job.
-- `jload` reports `hist_bad=0`.
+- `jload` reports `hist_bad=0`. For a job on every host its `bhist`
+  last run has every rank forked once, done at most once and never
+  before its fork, and `DONE` only with every rank done exit 0.
 
 ### Pass Criteria
 

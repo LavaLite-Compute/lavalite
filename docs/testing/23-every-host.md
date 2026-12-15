@@ -179,14 +179,14 @@ bhist -l <jobid>
 
 A multi-host job without `--every-host` starts on its head only.
 
-### TEST-344: peers.py, role from the environment
+### TEST-344: `peers.py`, role from the environment
 
 #### Commands
 
 ```sh
-bsub --nhosts 2 --every-host -o /tmp/%J.out python3 $MH/peers.py
+bsub --nhosts 2 --every-host -o /tmp/%J.%R.out python3 $MH/peers.py
 # on the head host, the first host of bjobs
-cat /tmp/<jobid>.out
+cat /tmp/<jobid>.0.out
 ```
 
 #### Expected Result
@@ -200,15 +200,15 @@ cat /tmp/<jobid>.out
 The copies find each other through `LL_HEAD_HOST` and every copy is
 in the job cgroup of its host.
 
-### TEST-345: peers.py, role from its own protocol
+### TEST-345: `peers.py`, role from its own protocol
 
 #### Commands
 
 ```sh
-bsub --nhosts 2 --every-host -o /tmp/%J.out \
+bsub --nhosts 2 --every-host -o /tmp/%J.%R.out \
     python3 $MH/peers.py --role join
 # on the head host
-cat /tmp/<jobid>.out
+cat /tmp/<jobid>.0.out
 ```
 
 #### Expected Result
