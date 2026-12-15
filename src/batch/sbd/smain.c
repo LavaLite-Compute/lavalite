@@ -168,6 +168,10 @@ static int sbd_init(void)
     if (cgroup_ok)
         cgroup_scan_lost();
 
+    // The cpus of the running jobs are in their cgroups
+    if (cgroup_ok)
+        cgroup_cpuset_restore();
+
     // Green light we can start to operate
 
     return 0;

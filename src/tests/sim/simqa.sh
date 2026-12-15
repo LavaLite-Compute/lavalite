@@ -8,7 +8,7 @@
 # taint, orphan jobs, bkill -s 9, finished job retention, a suspended
 # job across mbd restarts, gpus of a multi-host job, a removed
 # manifest, a finish for a reused job id, the job lifetime: a job
-# lives until the last process in its cgroup exits.
+# lives until the last process in its cgroup exits, cpu pinning.
 #
 # The script builds its own config in a scratch directory, starts mbd
 # as SIMQA_USER and two sim sbds, worker1 and worker2, cloned from the
@@ -822,6 +822,66 @@ t_terminate_setsid()
     alive 9503 && fail $T "setsid sleep alive" || pass $T
 }
 
+# cpu pinning: cpuset.cpus of a job holds its own cpus of the host,
+# sbd takes them back at restart from the job cgroups. worker1 has
+# NCPU 4: on a box with fewer cpus it is oversubscribed, sbd does not
+# pin and says so, the jobs run with cpu.max only.
+cpus_count()   # cpu list, "0-1,4", prints the number of cpus
+{
+    echo "$1" | tr ',' '\n' | awk -F- 'NF == 2 {n += $2 - $1 + 1; next}
+                                     NF == 1 && $1 != "" {n++} END {print n + 0}'
+}
+
+cpus_overlap()   # two cpu lists, true when they share a cpu
+{
+    local a b
+    a=$(echo "$1" | tr ',' '\n' | awk -F- '{e = (NF == 2) ? $2 : $1; for (c = $1; c <= e; c++) print c}')
+    b=$(echo "$2" | tr ',' '\n' | awk -F- '{e = (NF == 2) ? $2 : $1; for (c = $1; c <= e; c++) print c}')
+    [ -n "$(comm -12 <(echo "$a" | sort) <(echo "$b" | sort))" ]
+}
+
+t_cpuset()
+{
+    local T=cpuset
+    cgroup_ok || { skip $T "no cgroup"; return; }
+    wait_log "cpu pinning (on|off)" 10 worker1 || { fail $T "no pinning decision in the worker1 log"; return; }
+    if slog worker1 | grep -q "cpu pinning off: no cpuset"; then
+        skip $T "no cpuset controller"
+        return
+    fi
+
+    local j=$(submit --machines worker1 --cpus 2 sleep 9611)
+    wait_state $j RUN 15 || { fail $T "no RUN"; return; }
+    local cj=$(cat $CG/worker1/job_$j/cpuset.cpus)
+
+    if slog worker1 | grep -q "cpu pinning off: NCPU=4 above"; then
+        [ -z "$cj" ] && pass $T || fail $T "oversubscribed but cpuset.cpus=$cj"
+        return
+    fi
+
+    local k=$(submit --machines worker1 --cpus 2 sleep 9612)
+    wait_state $k RUN 15 || { fail $T "second job no RUN"; return; }
+    local ck=$(cat $CG/worker1/job_$k/cpuset.cpus)
+    [ "$(cpus_count "$cj")" = 2 ] || { fail $T "job $j cpuset.cpus=$cj, not 2 cpus"; return; }
+    [ "$(cpus_count "$ck")" = 2 ] || { fail $T "job $k cpuset.cpus=$ck, not 2 cpus"; return; }
+    cpus_overlap "$cj" "$ck" && { fail $T "jobs share cpus: $cj and $ck"; return; }
+
+    # sbd restart: the cpus come back from the cgroups, a new job gets
+    # the cpus of the one that ended, not those of the one running
+    sbd_stop worker1
+    sleep 2
+    sbd_start worker1
+    wait_host worker1 ok 30 || { fail $T "worker1 not back"; return; }
+    wait_log "job=$k cpuset restored cpus=2" 10 worker1 || { fail $T "job $k cpus not restored"; return; }
+    as_user bkill -s 9 $j >/dev/null
+    wait_state $j EXIT 15 || { fail $T "job $j no EXIT"; return; }
+    local l=$(submit --machines worker1 --cpus 2 sleep 9613)
+    wait_state $l RUN 15 || { fail $T "third job no RUN"; return; }
+    local cl=$(cat $CG/worker1/job_$l/cpuset.cpus)
+    cpus_overlap "$cl" "$ck" && { fail $T "after restart $cl shares cpus with $ck"; return; }
+    [ "$(cpus_count "$cl")" = 2 ] && pass $T || fail $T "job $l cpuset.cpus=$cl, not 2 cpus"
+}
+
 t_counters()
 {
     local T=counters_and_alive
@@ -1091,7 +1151,8 @@ for t in ${SIMQA_ONLY:-t_kill9_running t_kill9_disp t_kill9_all \
          t_terminate_setsid t_every_host_done t_every_host_fail \
          t_every_host_bkill t_every_host_reject t_machines_order \
          t_every_host_mbd_restart t_every_host_sbd_down \
-         t_every_host_sbd_down_kill9 t_every_host_bkill_trap t_counters}; do
+         t_every_host_sbd_down_kill9 t_every_host_bkill_trap t_cpuset \
+         t_counters}; do
     settle
     echo "START: ${t#t_} $(date +%T)"
     $t

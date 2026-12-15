@@ -7,8 +7,11 @@
  * Hierarchy:
  *   /sys/fs/cgroup/lavalite-<version>/  <- LL_CGROUP_ROOT, shared by the
  *       cgroup.subtree_control            sbds of this host, "+memory +cpu"
+ *                                         then "+cpuset"
  *     <host>/                       <- cg_base, this sbd, created at init
- *       cgroup.subtree_control        <- we write "+memory +cpu" here
+ *       cgroup.subtree_control        <- we write "+memory +cpu" here,
+ *                                        then "+cpuset"
+ *       cpuset.cpus.effective         <- we read the cpus we can pin to
  *       job_123/
  *           cgroup.procs              <- parent and child write the job
  *                                        pid after fork, we read it to
@@ -19,6 +22,9 @@
  *           cgroup.kill               <- SIGKILL
  *           memory.max                <- we write limit here (mem_mb > 0)
  *           cpu.max                   <- we write quota here (ncpus > 0)
+ *           cpuset.cpus               <- we write the job cpus when
+ *                                        pinning, we read them back
+ *                                        at restart
  *       job_124/
  *           ...
  *
@@ -32,10 +38,19 @@
  *
  * mem_mb == 0  -> no memory.max written (unlimited)
  * ncpus  == 0  -> no cpu.max written   (unlimited)
+ *
+ * Pinning: the job gets its own cpus of this host in cpuset.cpus. sbd
+ * picks them, mbd only counts them: cpu_job[] says which job holds
+ * which cpu, cpu_order[] is the order we hand them out, the sibling
+ * threads of a core together. We pin only when NCPU of this host, as
+ * mbd has it, fits the cpus we can use: an oversubscribed host runs
+ * its jobs unpinned, with cpu.max only. Sims pin too, sims on one box
+ * share its cpus.
  */
 
 #include <dirent.h>
 #include <errno.h>
+#include <sched.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
@@ -63,6 +78,14 @@
 #define CG_PATH_MAX LL_BUFSIZ_8K /* base + job suffix */
 
 static char cg_base[CG_BASE_MAX];
+
+/* pinning, see the top of the file */
+static int cg_cpuset;                 /* +cpuset enabled at both levels */
+static int cpu_n;                     /* cpus we can pin to */
+static int cpu_order[CPU_SETSIZE];    /* cpu_n cpus, the order to use */
+static int64_t cpu_job[CPU_SETSIZE];  /* by cpu number, 0 free */
+static int cpu_pin;                   /* NCPU fits: pin new jobs */
+static int cpu_ncpus = -1;            /* NCPU of this host, -1 unknown */
 
 /*
  * Write a NUL-terminated string to a cgroup control file.
@@ -131,6 +154,133 @@ static int cg_read_cpu_usec(const char *path, uint64_t *usec)
     return -1;
 }
 
+/*
+ * Read a cpu list file, "0-3,8,10-11", into set. 0 ok, -1 failed.
+ * An empty file is an empty set.
+ */
+static int cg_read_cpulist(const char *path, cpu_set_t *set)
+{
+    CPU_ZERO(set);
+
+    FILE *f = fopen(path, "r");
+    if (f == NULL)
+        return -1;
+
+    char buf[LL_BUFSIZ_4K];
+    if (fgets(buf, sizeof(buf), f) == NULL) {
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+
+    char *p = buf;
+    while (*p != 0 && *p != '\n') {
+        char *end;
+        int a = (int) strtol(p, &end, 10);
+        if (end == p)
+            return -1;
+        int b = a;
+        p = end;
+        if (*p == '-') {
+            b = (int) strtol(p + 1, &end, 10);
+            if (end == p + 1)
+                return -1;
+            p = end;
+        }
+        if (a < 0 || b < a || b >= CPU_SETSIZE)
+            return -1;
+        for (int c = a; c <= b; c++)
+            CPU_SET(c, set);
+        if (*p == ',')
+            p++;
+    }
+
+    return 0;
+}
+
+/*
+ * cpu_order_build - the cpus of avail in the order we hand them out:
+ * every cpu followed by its sibling threads, so a job gets whole
+ * cores before it shares one. The kernel numbers the first thread of
+ * every core first, in number order a 2 cpu job would get one thread
+ * of two cores, each shared with another job.
+ */
+static void cpu_order_build(cpu_set_t *avail)
+{
+    cpu_set_t placed;
+    CPU_ZERO(&placed);
+    cpu_n = 0;
+
+    for (int c = 0; c < CPU_SETSIZE; c++) {
+        if (!CPU_ISSET(c, avail))
+            continue;
+        if (CPU_ISSET(c, &placed))
+            continue;
+
+        cpu_order[cpu_n] = c;
+        cpu_n++;
+        CPU_SET(c, &placed);
+
+        char path[LL_BUFSIZ_256];
+        snprintf(path, sizeof(path),
+                 "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list",
+                 c);
+        cpu_set_t sib;
+        if (cg_read_cpulist(path, &sib) < 0)
+            continue;
+
+        for (int s = c + 1; s < CPU_SETSIZE; s++) {
+            if (!CPU_ISSET(s, &sib))
+                continue;
+            if (!CPU_ISSET(s, avail))
+                continue;
+            if (CPU_ISSET(s, &placed))
+                continue;
+            cpu_order[cpu_n] = s;
+            cpu_n++;
+            CPU_SET(s, &placed);
+        }
+    }
+}
+
+/*
+ * cpuset_init - enable cpuset below the root and read the cpus this
+ * sbd can pin to. A failure only turns pinning off: memory and cpu
+ * are already enabled, jobs run as before.
+ */
+static void cpuset_init(const char *root)
+{
+    char knob[CG_PATH_MAX];
+
+    snprintf(knob, sizeof(knob), "%s/cgroup.subtree_control", root);
+    if (cg_write(knob, "+cpuset") < 0) {
+        LL_ERRX("cgroup no cpuset in %s, no cpu pinning", root);
+        return;
+    }
+
+    snprintf(knob, sizeof(knob), "%s/cgroup.subtree_control", cg_base);
+    if (cg_write(knob, "+cpuset") < 0) {
+        LL_ERRX("cgroup no cpuset in %s, no cpu pinning", cg_base);
+        return;
+    }
+
+    cpu_set_t avail;
+    snprintf(knob, sizeof(knob), "%s/cpuset.cpus.effective", cg_base);
+    if (cg_read_cpulist(knob, &avail) < 0) {
+        LL_ERR("cgroup cannot read %s, no cpu pinning", knob);
+        return;
+    }
+
+    cpu_order_build(&avail);
+    if (cpu_n == 0) {
+        LL_ERRX("cgroup %s is empty, no cpu pinning", knob);
+        return;
+    }
+
+    cg_cpuset = 1;
+    LL_INFO("cgroup cpuset cpus=%d", cpu_n);
+}
+
 /* create a cgroup if it does not exist and enable memory and cpu for
  * its children */
 static int cg_mkdir_enable(const char *dir)
@@ -183,8 +333,139 @@ int cgroup_init(void)
     if (cg_mkdir_enable(cg_base) < 0)
         return -1;
 
+    cpuset_init(root);
+
     LL_INFO("cgroup init ok base=%s", cg_base);
     return 0;
+}
+
+/*
+ * cgroup_cpuset_host - NCPU of this host from mbd, at every register.
+ * Pin new jobs when it fits the cpus we have. Running jobs keep their
+ * cpus either way.
+ */
+void cgroup_cpuset_host(int ncpus)
+{
+    if (ncpus == cpu_ncpus)
+        return;
+    cpu_ncpus = ncpus;
+
+    if (!cg_cpuset) {
+        LL_INFO("cpu pinning off: no cpuset, NCPU=%d", ncpus);
+        cpu_pin = 0;
+        return;
+    }
+
+    if (ncpus > cpu_n) {
+        LL_INFO("cpu pinning off: NCPU=%d above the %d cpus of this host",
+                ncpus, cpu_n);
+        cpu_pin = 0;
+        return;
+    }
+
+    LL_INFO("cpu pinning on: NCPU=%d cpus=%d", ncpus, cpu_n);
+    cpu_pin = 1;
+}
+
+/*
+ * cpuset_job_pin - the first job->ncpus free cpus in cpu_order, written
+ * in the job cgroup cpuset.cpus before the job starts. Not enough free
+ * cpus, mbd and sbd disagree on what runs here: log it, the job runs
+ * unpinned.
+ */
+static void cpuset_job_pin(struct sbd_job *job)
+{
+    if (!cpu_pin)
+        return;
+    if (job->ncpus <= 0)
+        return;
+
+    int pick[CPU_SETSIZE];
+    int n = 0;
+    for (int i = 0; i < cpu_n && n < job->ncpus; i++) {
+        int c = cpu_order[i];
+        if (cpu_job[c] != 0)
+            continue;
+        pick[n] = c;
+        n++;
+    }
+
+    if (n < job->ncpus) {
+        LL_ERRX("job=%ld not pinned: ncpus=%d free=%d", job->job_id,
+                job->ncpus, n);
+        return;
+    }
+
+    /* "c,c,c": at most 5 bytes a cpu below CPU_SETSIZE */
+    char val[CPU_SETSIZE * 5];
+    int len = 0;
+    for (int i = 0; i < n; i++) {
+        if (i > 0) {
+            val[len] = ',';
+            len++;
+        }
+        len += snprintf(val + len, sizeof(val) - len, "%d", pick[i]);
+    }
+
+    char knob[CG_PATH_MAX];
+    snprintf(knob, sizeof(knob), "%s/job_%ld/cpuset.cpus", cg_base,
+             job->job_id);
+    if (cg_write(knob, val) < 0) {
+        LL_ERR("job=%ld cgroup set cpuset.cpus=%s failed, not pinned",
+               job->job_id, val);
+        return;
+    }
+
+    for (int i = 0; i < n; i++)
+        cpu_job[pick[i]] = job->job_id;
+
+    LL_INFO("job=%ld cgroup cpuset.cpus=%s", job->job_id, val);
+}
+
+/* the job is gone from sbd, so are its cpus */
+static void cpuset_job_free(struct sbd_job *job)
+{
+    for (int c = 0; c < CPU_SETSIZE; c++) {
+        if (cpu_job[c] == job->job_id)
+            cpu_job[c] = 0;
+    }
+}
+
+/*
+ * cgroup_cpuset_restore - at startup, after the job state is loaded:
+ * the cpus of every job are in its cgroup, take them back. The cgroup
+ * is the witness, nothing else is saved.
+ */
+void cgroup_cpuset_restore(void)
+{
+    if (!cg_cpuset)
+        return;
+
+    struct ll_list_entry *e;
+    for (e = sbd_job_list.head; e; e = e->next) {
+        struct sbd_job *job = (struct sbd_job *) e;
+
+        char knob[CG_PATH_MAX];
+        snprintf(knob, sizeof(knob), "%s/job_%ld/cpuset.cpus", cg_base,
+                 job->job_id);
+
+        cpu_set_t set;
+        if (cg_read_cpulist(knob, &set) < 0)
+            continue;
+
+        int n = 0;
+        for (int c = 0; c < CPU_SETSIZE; c++) {
+            if (!CPU_ISSET(c, &set))
+                continue;
+            if (cpu_job[c] != 0)
+                LL_ERRX("job=%ld cpu %d also held by job=%ld", job->job_id,
+                        c, cpu_job[c]);
+            cpu_job[c] = job->job_id;
+            n++;
+        }
+        if (n > 0)
+            LL_INFO("job=%ld cpuset restored cpus=%d", job->job_id, n);
+    }
 }
 
 int cgroup_job_create(struct sbd_job *job)
@@ -224,6 +505,8 @@ int cgroup_job_create(struct sbd_job *job)
         else
             LL_INFO("job=%ld cgroup cpu.max=%s", job->job_id, val);
     }
+
+    cpuset_job_pin(job);
 
     return 0;
 }
@@ -376,6 +659,8 @@ void cgroup_scan_lost(void)
 void cgroup_job_destroy(struct sbd_job *job)
 {
     char path[CG_PATH_MAX];
+
+    cpuset_job_free(job);
 
     snprintf(path, sizeof(path), "%s/job_%ld", cg_base, job->job_id);
 

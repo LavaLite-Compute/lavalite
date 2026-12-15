@@ -173,6 +173,12 @@ Between scenarios `settle` kills every job and waits for both workers
 | `t_linger_sbd_restart` | TEST-336 `sbd` restart while the job lingers |
 | `t_no_children` | TEST-337 script with no children |
 
+### CPU pinning, [`24-cpu-pinning.md`](24-cpu-pinning.md)
+
+| Scenario | Test |
+|---|---|
+| `t_cpuset` | TEST-353 two jobs, own cpus, TEST-355 `sbd` restart; TEST-356 on a box with fewer than 4 cpus |
+
 ### Not in the default list
 
 `t_system` runs `src/tests/system/run_tests.sh` against the sim

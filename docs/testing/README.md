@@ -60,6 +60,10 @@ LavaLite commands, daemons, persistent state, and event replay logic.
   order, a failing copy, a graceful `bkill`, a rejecting or down host,
   `mbd` restart and compaction, the `peers.py` reference app.
 
+- [`24-cpu-pinning.md`](24-cpu-pinning.md)
+  Jobs bound to cpus of their own: disjoint `cpuset.cpus`, sibling
+  threads together, `sbd` restart, an oversubscribed host unpinned.
+
 ### Configuration
 
 - [`19-config-changes.md`](19-config-changes.md)

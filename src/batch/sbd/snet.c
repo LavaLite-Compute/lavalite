@@ -18,6 +18,8 @@
 #include "batch/sbd/sbd.h"
 #include "batch/lib/rpc.h"
 
+static void sbd_host_ncpus(void);
+
 static int32_t sbd_enqueue_payload(int chan_id, struct protocol_header *hdr,
                                    void *payload, size_t siz,
                                    bool_t (*xdr_func)(XDR *, void *))
@@ -374,6 +376,50 @@ void sbd_register_ack(XDR *xdrs)
     }
 
     free(reg_ack.jobs);
+
+    sbd_host_ncpus();
+}
+
+/*
+ * sbd_host_ncpus - ask mbd the NCPU of this host, as bhosts does: sbd
+ * is a client of mbd like any command. At every register, so a new
+ * llb.hosts reaches sbd with the mbd restart that reads it. The cpu
+ * pinning depends on it, see cgroup_cpuset_host().
+ *
+ * The library keeps its connection to mbd open between calls, after
+ * an mbd restart the first call fails on the old one and the second
+ * connects again. Still failing: keep what we had.
+ */
+static void sbd_host_ncpus(void)
+{
+    char host[MAXHOSTNAMELEN];
+    if (sbd_host_name(host, sizeof(host)) < 0)
+        return;
+
+    int32_t n = 0;
+    struct host_info *h = llb_host_info(&n);
+    if (h == NULL)
+        h = llb_host_info(&n);
+    if (h == NULL) {
+        LL_ERR("host=%s cannot get NCPU from mbd", host);
+        return;
+    }
+
+    int ncpus = -1;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(h[i].name, host) == 0) {
+            ncpus = h[i].total_cpu;
+            break;
+        }
+    }
+    llb_free_host_info(h, n);
+
+    if (ncpus < 0) {
+        LL_ERRX("host=%s not in the mbd host list", host);
+        return;
+    }
+
+    cgroup_cpuset_host(ncpus);
 }
 
 int sbd_send_msg(int32_t op, int32_t status, void *payload, size_t siz,
