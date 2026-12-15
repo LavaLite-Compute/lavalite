@@ -158,15 +158,14 @@ struct log_job_rank_finish {
  * own, see every_host_end() */
 enum job_end {
     END_NONE = 0,
-    END_EXIT, /* a host exited non zero: kill the others, then EXIT */
     END_PEND, /* a host rejected the job or lost it: kill the others,
                * then back to pending */
 };
 
 /*
  * log_job_ending: mbd decided a job on every host ends before all its
- * hosts finished: the host of rank failed (EXIT) or rejected or lost
- * the job (PEND). The others are killed, the job ends once every
+ * hosts finished: the host of rank rejected or lost the job (PEND).
+ * The others are killed, the job goes back to pending once every
  * host is done.
  */
 struct log_job_ending {

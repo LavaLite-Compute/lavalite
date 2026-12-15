@@ -946,14 +946,18 @@ t_every_host_fail()
 {
     local T=every_host_fail
     every_write
-    # rank 1 exits 3, rank 0 sleeps: mbd kills rank 0, the job is EXIT
-    local j=$(submit -m worker1,worker2 --every-host $QA/every.sh 1 9601)
+    # rank 1 exits 3 after 2 seconds, rank 0 sleeps 10: mbd kills
+    # nothing, the job runs until rank 0 is done, then EXIT with the
+    # exit status of rank 1
+    local j=$(submit -m worker1,worker2 --every-host $QA/every.sh 1 10)
     wait_state $j RUN 20 || { fail $T "no RUN: $(jstate $j)"; return; }
+    wait_log "job=$j rank=1 host=worker2 finished state=1" 10 ||
+        { fail $T "rank 1 did not fail, see $QA"; return; }
+    sleep 2
+    [ "$(jstate $j)" = RUN ] || { fail $T "not RUN after rank 1 failed: $(jstate $j)"; return; }
     wait_state $j EXIT 20 || { fail $T "no EXIT: $(jstate $j)"; return; }
-    alive 9601 && { fail $T "rank 0 alive"; return; }
-    mlog | grep -q "job=$j ending=exit by rank=1" ||
-        { fail $T "no ending=exit, see $QA"; return; }
-    pass $T
+    mlog | grep -q "job=$j ending=" && { fail $T "mbd ended the job, see $QA"; return; }
+    [ "$(xstatus $j)" = 768 ] && pass $T || fail $T "exit_status=$(xstatus $j), not 768"
 }
 
 t_every_host_bkill()
@@ -1080,8 +1084,6 @@ END
         { fail $T "a TERM handler did not finish, see $QA/every"; return; }
     mlog | grep -q "job=$j ending=" &&
         { fail $T "mbd ended the job, see $QA"; return; }
-    mlog | grep -q "job=$j rank=0 exited, told to end, no kill" ||
-        { fail $T "no told to end, see $QA"; return; }
     pkill -u "$U" -f "sleep 9606\$"
     pass $T
 }

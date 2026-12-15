@@ -9,15 +9,15 @@
  * host is its index in run_hosts[], its state is job->ranks[rank],
  * see job_ranks_alloc().
  *
- * All or nothing, every host must finish:
+ * All or nothing at dispatch, every host must finish:
  *   - RUN once every host sent its pid, DISP until then
- *   - a host exits non zero: the others are killed, EXIT once all
- *     of them finished. Not when the job was told to end, by a
- *     signal that ends it or its --terminate time: every host is
- *     ending already, its own way, see job_told_to_end()
- *   - a host rejects the job, or lost it: the others are killed,
- *     back to pending once all of them finished
- * While mbd waits for the hosts to finish, bjobs shows ENDING.
+ *   - a host exits non zero: mbd does nothing, the others keep
+ *     running. What a failed copy means is the application's
+ *     business, not mbd's. The job ends when the last host finishes,
+ *     EXIT if any of them failed
+ *   - a host rejects the job, or lost it: the job never ran
+ *     everywhere, the others are killed, back to pending once all of
+ *     them finished. While mbd waits for them, bjobs shows ENDING.
  *
  * The log has a JOB_RANK_FORK and a JOB_RANK_FINISH for every host, a
  * JOB_ENDING when mbd ends the job early, then the JOB_FINISH of the
@@ -75,34 +75,6 @@ void job_ranks_reset(struct job_data *job)
     memset(&job->usage, 0, sizeof(job->usage));
 }
 
-/* the signals that end a job: bkill, the run limit, the warning of
- * --terminate. Others, STOP, CONT, ..., leave it running */
-static int sig_ends_job(int sig)
-{
-    switch (sig) {
-    case SIGTERM:
-    case SIGINT:
-    case SIGKILL:
-    case SIGUSR1:
-    case SIGUSR2:
-        return 1;
-    default:
-        return 0;
-    }
-}
-
-/* the job was told to end: its hosts end on their own, a host exiting
- * non zero is that, not a failure to kill the others for. sbd sends
- * the --terminate signals itself, mbd knows the time */
-static int job_told_to_end(const struct job_data *job)
-{
-    if (job->flags & JOB_FLAG_TOLD_TO_END)
-        return 1;
-    if (job->term_time > 0 && time(NULL) >= job->term_time)
-        return 1;
-    return 0;
-}
-
 /* the host of rank is done with the job: record it, log it. Any job,
  * a job of one host is rank 0. f: the usage its cgroup reported, NULL
  * for a reject or a lost job */
@@ -135,8 +107,6 @@ static const char *end_str(enum job_end why)
     switch (why) {
     case END_NONE:
         return "none";
-    case END_EXIT:
-        return "exit";
     case END_PEND:
         return "pend";
     }
@@ -215,8 +185,7 @@ static void every_host_done(struct job_data *job)
         return;
     }
 
-    /* EXIT if a host exited non zero, a job told to end has no
-     * ending but can have failed hosts */
+    /* EXIT if a host exited non zero */
     int failed = 0;
     for (int i = 0; i < job->run_nhosts; i++) {
         if (job->ranks[i].end == RANK_END_EXIT)
@@ -334,18 +303,11 @@ void every_host_finish(struct job_data *job, struct mbd_host *n,
             "done=%d/%d", job->job_id, rank, n->net.name, f->state,
             f->exit_status, job->ranks_done, job->run_nhosts);
 
-    /* the first host that fails gives the exit status of the job, and
-     * the others are killed, unless the job was told to end */
+    /* the first host that fails gives the exit status of the job. The
+     * others keep running: the application decides what a failed copy
+     * means, the job ends when the last host finishes */
     if (f->state != 0 && job->exit_status == 0)
         job->exit_status = f->exit_status;
-    if (f->state != 0 && job->ending == END_NONE) {
-        if (job_told_to_end(job)) {
-            LL_INFO("job=%ld rank=%d exited, told to end, no kill",
-                    job->job_id, rank);
-        } else {
-            every_host_end(job, END_EXIT, rank);
-        }
-    }
 
     job_finish_ack(n, f->job_id);
     every_host_done(job);
@@ -402,10 +364,6 @@ int every_host_signal(struct job_data *job, const struct wire_job_sig *ws)
 
     if (sent == 0)
         return EAGAIN;
-
-    /* in the flags JOB_SIGNAL logs, replay and compaction keep it */
-    if (sig_ends_job(ws->sig))
-        job->flags |= JOB_FLAG_TOLD_TO_END;
 
     job->signal_time = time(NULL);
     event_job_signal(job, ws);

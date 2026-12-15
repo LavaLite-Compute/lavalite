@@ -585,24 +585,26 @@ the end, see [cgroups](05-cgroups.md). The tests are in
 nothing:
 
 - It is `RUN` once every host started its copy, `DISP` until then.
-- It is `DONE` when every copy exited 0.
-- When a copy exits non-zero, `mbd` kills the others and the job is
-  `EXIT`, with the exit status of that copy. Not when the job was
-  told to end: after `bkill`, the run limit, or its `--terminate`
-  time, every copy ends its own way, a copy that traps the signal to
-  shut down cleanly is not killed because another one ended first.
+- It ends when the last copy exits: `DONE` when every copy exited 0,
+  `EXIT` when any did not, with the exit status of the first one that
+  failed.
+- When a copy exits non-zero, `mbd` does nothing: the others keep
+  running. What a failed copy means is the application's business,
+  as with MPI: it can stop the others itself, or carry on without
+  that host. To stop the whole job, `bkill` it.
 - When a host rejects the job, `mbd` kills the copies already
-  started and the job goes back to `PEND`.
+  started and the job goes back to `PEND`: the job never ran on
+  every host.
 - `bkill` signals every copy.
 
-While `mbd` waits for every host to report its finish after a failure
-or a reject, `bjobs` shows `ENDING`. The usage reported at the end is
+While `mbd` waits for every host to report its finish after a reject,
+`bjobs` shows `ENDING`. The usage reported at the end is
 the CPU time summed over the hosts, and the peak memory and swap of
 any host.
 
 Every host's part of the job is in the event log: when its copy
 started, how it ended (done, exit, rejected, lost) with its usage,
-and why `mbd` ended the job early. Across an `mbd` restart the job
+and the reject or loss that sent it back to pending. Across an `mbd` restart the job
 keeps running and keeps what each host did. `bhist -l` shows it per
 host, the rank and the host it ran on:
 
@@ -611,9 +613,8 @@ host, the rank and the host it ran on:
   Dec 14 16:39:20  Forked  rank 0 on worker1  pid: 6473
   Dec 14 16:39:20  Forked  rank 1 on worker2  pid: 6474
   Dec 14 16:39:23  Host done  rank 1 on worker2 exit exit_status: 768 cpu: 0.00s mem: 0MB
-  Dec 14 16:39:23  Ending  rank 1 on worker2 failed, the others killed
-  Dec 14 16:39:25  Host done  rank 0 on worker1 exit exit_status: 9 cpu: 0.00s mem: 0MB
-  Dec 14 16:39:25  Finished  state: EXIT exit_status: 768
+  Dec 14 16:40:20  Host done  rank 0 on worker1 done exit_status: 0 cpu: 0.00s mem: 0MB
+  Dec 14 16:40:20  Finished  state: EXIT exit_status: 768
 ```
 
 ## Services

@@ -1422,8 +1422,6 @@ static void replay_job_pend(const struct event_rec *rec)
     job->dispatch_time = 0;
     job->pid_wait_time = 0;
     job->end_time = 0;
-    /* told to end was for that run, as job_requeue() */
-    job->flags &= ~JOB_FLAG_TOLD_TO_END;
     job->exit_status = 0;
     job->state = JOB_PENDING;
     job->run_nhosts = 0;

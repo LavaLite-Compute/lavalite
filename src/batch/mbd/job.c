@@ -504,8 +504,6 @@ void job_requeue(struct job_data *job)
     job->pid_wait_time = 0;
     job->state = JOB_PENDING;
     job->pend_reason = PEND_NONE;
-    /* told to end was for that run */
-    job->flags &= ~JOB_FLAG_TOLD_TO_END;
 
     memset(job->run_hosts, 0, job->res.num_hosts * sizeof(job->run_hosts[0]));
     job->run_nhosts = 0;

@@ -405,12 +405,8 @@ static void print_job_full(const struct job_hist_info *j)
             break;
         case EVENT_JOB_ENDING:
             rank_host(run_hosts, e->rank, host, sizeof(host));
-            if (e->reason == END_EXIT)
-                printf("  rank %d on %s failed, the others killed", e->rank,
-                       host);
-            else
-                printf("  rank %d on %s rejected or lost, the others "
-                       "killed, back to pending", e->rank, host);
+            printf("  rank %d on %s rejected or lost, the others "
+                   "killed, back to pending", e->rank, host);
             break;
         case EVENT_JOB_SIGNAL:
             printf("  signal: %d", e->signal);

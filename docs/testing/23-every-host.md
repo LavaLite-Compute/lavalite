@@ -8,13 +8,13 @@ Verify `bsub --every-host`, see `bsub(1)` and the [admin guide](../admin/02-queu
   each in the job cgroup of its host, with `LL_HEAD_HOST`,
   `LL_HOST_RANK`, `LL_NHOSTS`, `LL_NCPUS`.
 - `--machines` keeps its order: the first host is the head and rank 0.
-- All or nothing: `RUN` once every host forked, `DONE` when every copy
-  exits 0. A copy exiting non-zero kills the others, `EXIT`. A host
+- All or nothing at the start: `RUN` once every host forked. A host
   rejecting or losing the job kills the others, back to `PEND`.
-- When the job was told to end, by bkill, its run limit or --terminate, a copy
-  exiting non-zero does not kill the others: they all got the signal and each is
-  shutting down its own way, for example in a TERM handler. The job ends when the
-  last copy exits.
+- The job ends when the last copy exits: `DONE` when every copy
+  exited 0, else `EXIT`. A copy exiting non-zero does not stop the
+  others: that is the application's business, `mbd` kills nothing.
+  After `bkill` every copy shuts down its own way, for example in a
+  TERM handler.
 - The ranks survive an `mbd` restart and compaction. `bhist -l` shows
   each host's part.
 
@@ -212,30 +212,29 @@ to the other.
 
 An app that ignores `LL_HOST_RANK` runs too.
 
-### TEST-346: A copy fails, the others are killed
+### TEST-346: A copy fails, the others keep running
 
 #### Commands
 
 ```sh
-bsub --nhosts 2 --every-host python3 $MH/peers.py --fail 1 --sleep 300
+bsub --nhosts 2 --every-host python3 $MH/peers.py --fail 1 --sleep 60
 bjobs <jobid>     # right after the failure
-bhist -l <jobid>
+bhist -l <jobid>  # after the job ended
 ```
 
 #### Expected Result
 
-- `bjobs` may show `ENDING` for a moment, then `EXIT`, well before
-  300 seconds.
-- `bhist -l`: `Host done  rank 1 ... exit exit_status: 256`,
-  `Ending  rank 1 on <host> failed, the others killed`,
-  `Host done  rank 0 ... exit exit_status: 9`,
-  `Finished  state: EXIT exit_status: 256`.
-- No `peers.py` left on either host.
+- After rank 1 failed `bjobs` still shows `RUN`: rank 0 keeps
+  running, `peers.py` is still there on its host.
+- About 60 seconds later the job is `EXIT`.
+- `bhist -l`: `Host done  rank 1 ... exit exit_status: 256`, later
+  `Host done  rank 0 ... done exit_status: 0`,
+  `Finished  state: EXIT exit_status: 256`. No `Ending` line.
 
 #### Pass Criteria
 
-The first failure ends the job on every host, the job's exit status
-is the failed copy's.
+`mbd` kills nothing when a copy fails. The job ends with the last
+copy, `EXIT` with the exit status of the failed one.
 
 ### TEST-347: A graceful bkill is not turned into a kill -9
 
@@ -256,7 +255,6 @@ bhist -l <jobid>
   its 4 second handler although rank 0 ended 3 seconds earlier.
 - `bhist -l` has the `Signal` line, both `Host done ... exit`
   lines with `exit_status: 768`, no `Ending` line.
-- The `mbd` log has `rank=0 exited, told to end, no kill`.
 
 #### Pass Criteria
 
