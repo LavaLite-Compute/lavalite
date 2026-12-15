@@ -216,7 +216,6 @@ int cgroup_job_kill(struct sbd_job *);
 int cgroup_job_signal(struct sbd_job *, int);
 int cgroup_job_collect(struct sbd_job *);
 void cgroup_scan_lost(void);
-void cgroup_cpuset_host(int);
 void cgroup_cpuset_restore(void);
 int sbd_host_name(char *, size_t);
 

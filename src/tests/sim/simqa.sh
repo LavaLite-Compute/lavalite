@@ -824,8 +824,8 @@ t_terminate_setsid()
 
 # cpu pinning: cpuset.cpus of a job holds its own cpus of the host,
 # sbd takes them back at restart from the job cgroups. worker1 has
-# NCPU 4: on a box with fewer cpus it is oversubscribed, sbd does not
-# pin and says so, the jobs run with cpu.max only.
+# NCPU 4: on a box with fewer than 4 cpus the second job finds no free
+# cpus and runs unpinned.
 cpus_count()   # cpu list, "0-1,4", prints the number of cpus
 {
     echo "$1" | tr ',' '\n' | awk -F- 'NF == 2 {n += $2 - $1 + 1; next}
@@ -844,24 +844,27 @@ t_cpuset()
 {
     local T=cpuset
     cgroup_ok || { skip $T "no cgroup"; return; }
-    wait_log "cpu pinning (on|off)" 10 worker1 || { fail $T "no pinning decision in the worker1 log"; return; }
-    if slog worker1 | grep -q "cpu pinning off: no cpuset"; then
+    if slog worker1 | grep -q "cgroup no cpuset"; then
         skip $T "no cpuset controller"
         return
     fi
+    local ncpu=$(slog worker1 | grep -oP "cgroup cpuset cpus=\K[0-9]+" | tail -1)
+    [ -n "$ncpu" ] || { fail $T "no cgroup cpuset cpus in the worker1 log"; return; }
 
     local j=$(submit --machines worker1 --cpus 2 sleep 9611)
     wait_state $j RUN 15 || { fail $T "no RUN"; return; }
+    local k=$(submit --machines worker1 --cpus 2 sleep 9612)
+    wait_state $k RUN 15 || { fail $T "second job no RUN"; return; }
     local cj=$(cat $CG/worker1/job_$j/cpuset.cpus)
+    local ck=$(cat $CG/worker1/job_$k/cpuset.cpus)
 
-    if slog worker1 | grep -q "cpu pinning off: NCPU=4 above"; then
-        [ -z "$cj" ] && pass $T || fail $T "oversubscribed but cpuset.cpus=$cj"
+    if [ $ncpu -lt 4 ]; then
+        # oversubscribed: what does not fit runs unpinned
+        slog worker1 | grep -q "job=$k not pinned" || { fail $T "job $k: no not pinned log"; return; }
+        [ -z "$ck" ] && pass $T || fail $T "job $k pinned to $ck on $ncpu cpus"
         return
     fi
 
-    local k=$(submit --machines worker1 --cpus 2 sleep 9612)
-    wait_state $k RUN 15 || { fail $T "second job no RUN"; return; }
-    local ck=$(cat $CG/worker1/job_$k/cpuset.cpus)
     [ "$(cpus_count "$cj")" = 2 ] || { fail $T "job $j cpuset.cpus=$cj, not 2 cpus"; return; }
     [ "$(cpus_count "$ck")" = 2 ] || { fail $T "job $k cpuset.cpus=$ck, not 2 cpus"; return; }
     cpus_overlap "$cj" "$ck" && { fail $T "jobs share cpus: $cj and $ck"; return; }

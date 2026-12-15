@@ -177,7 +177,7 @@ Between scenarios `settle` kills every job and waits for both workers
 
 | Scenario | Test |
 |---|---|
-| `t_cpuset` | TEST-353 two jobs, own cpus, TEST-355 `sbd` restart; TEST-356 on a box with fewer than 4 cpus |
+| `t_cpuset` | TEST-353 two jobs, own cpus, TEST-355 `sbd` restart; the unpinned job of TEST-356 on a box with fewer than 4 cpus |
 
 ### Not in the default list
 

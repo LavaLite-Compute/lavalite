@@ -42,10 +42,10 @@
  * Pinning: the job gets its own cpus of this host in cpuset.cpus. sbd
  * picks them, mbd only counts them: cpu_job[] says which job holds
  * which cpu, cpu_order[] is the order we hand them out, the sibling
- * threads of a core together. We pin only when NCPU of this host, as
- * mbd has it, fits the cpus we can use: an oversubscribed host runs
- * its jobs unpinned, with cpu.max only. Sims pin too, sims on one box
- * share its cpus.
+ * threads of a core together. A job that finds not enough free cpus,
+ * NCPU above the real cpus is the admin's choice, runs unpinned, with
+ * cpu.max only, on any cpu. Sims pin too, sims on one box share its
+ * cpus.
  */
 
 #include <dirent.h>
@@ -84,8 +84,6 @@ static int cg_cpuset;                 /* +cpuset enabled at both levels */
 static int cpu_n;                     /* cpus we can pin to */
 static int cpu_order[CPU_SETSIZE];    /* cpu_n cpus, the order to use */
 static int64_t cpu_job[CPU_SETSIZE];  /* by cpu number, 0 free */
-static int cpu_pin;                   /* NCPU fits: pin new jobs */
-static int cpu_ncpus = -1;            /* NCPU of this host, -1 unknown */
 
 /*
  * Write a NUL-terminated string to a cgroup control file.
@@ -340,42 +338,15 @@ int cgroup_init(void)
 }
 
 /*
- * cgroup_cpuset_host - NCPU of this host from mbd, at every register.
- * Pin new jobs when it fits the cpus we have. Running jobs keep their
- * cpus either way.
- */
-void cgroup_cpuset_host(int ncpus)
-{
-    if (ncpus == cpu_ncpus)
-        return;
-    cpu_ncpus = ncpus;
-
-    if (!cg_cpuset) {
-        LL_INFO("cpu pinning off: no cpuset, NCPU=%d", ncpus);
-        cpu_pin = 0;
-        return;
-    }
-
-    if (ncpus > cpu_n) {
-        LL_INFO("cpu pinning off: NCPU=%d above the %d cpus of this host",
-                ncpus, cpu_n);
-        cpu_pin = 0;
-        return;
-    }
-
-    LL_INFO("cpu pinning on: NCPU=%d cpus=%d", ncpus, cpu_n);
-    cpu_pin = 1;
-}
-
-/*
  * cpuset_job_pin - the first job->ncpus free cpus in cpu_order, written
  * in the job cgroup cpuset.cpus before the job starts. Not enough free
- * cpus, mbd and sbd disagree on what runs here: log it, the job runs
- * unpinned.
+ * cpus, the host has more NCPU than cpus: log it, the job runs
+ * unpinned. It may run on the cpus of pinned jobs, the admin chose to
+ * oversubscribe.
  */
 static void cpuset_job_pin(struct sbd_job *job)
 {
-    if (!cpu_pin)
+    if (!cg_cpuset)
         return;
     if (job->ncpus <= 0)
         return;
@@ -391,8 +362,8 @@ static void cpuset_job_pin(struct sbd_job *job)
     }
 
     if (n < job->ncpus) {
-        LL_ERRX("job=%ld not pinned: ncpus=%d free=%d", job->job_id,
-                job->ncpus, n);
+        LL_INFO("job=%ld not pinned: ncpus=%d free=%d of %d cpus",
+                job->job_id, job->ncpus, n, cpu_n);
         return;
     }
 

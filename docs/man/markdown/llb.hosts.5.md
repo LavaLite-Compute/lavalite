@@ -52,9 +52,9 @@ For hosts without GPUs, use **-** for both **GPU_MODEL** and
     parameter, not a hardware assertion: LavaLite does not verify it
     against the host's real core count, so a site may set it above or
     below the physical core count to deliberately oversubscribe or
-    undersubscribe a host. When it is not above the cpus of the host,
-    **sbd** pins every job to cpus of its own; above, jobs run
-    unpinned.
+    undersubscribe a host. **sbd** pins every job to cpus of its own
+    while there are free ones; on an oversubscribed host the jobs that
+    do not fit run unpinned.
 
 **MEM**
 :   Total memory available. Accepts a plain integer (MB) or a suffix:

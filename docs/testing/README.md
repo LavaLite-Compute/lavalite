@@ -62,7 +62,8 @@ LavaLite commands, daemons, persistent state, and event replay logic.
 
 - [`24-cpu-pinning.md`](24-cpu-pinning.md)
   Jobs bound to cpus of their own: disjoint `cpuset.cpus`, sibling
-  threads together, `sbd` restart, an oversubscribed host unpinned.
+  threads together, `sbd` restart, the overflow of an oversubscribed
+  host unpinned.
 
 ### Configuration
 

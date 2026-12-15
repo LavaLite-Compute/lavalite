@@ -98,27 +98,18 @@ of the job, forks included, on them.
   site's choice: turn it off in the BIOS or with
   `echo off > /sys/devices/system/cpu/smt/control` and `sbd` sees
   fewer cpus.
-- **Only when NCPU fits.** At every register `sbd` asks `mbd` the
-  `CPU` of its host in `llb.hosts`, as `bhosts` does. When it is not
-  above the cpus `sbd` can use, new jobs are pinned. When it is, the
-  host is oversubscribed on purpose and its jobs run unpinned, with
-  `cpu.max` only: the kernel balances them over all the cpus. `sbd`
-  logs which, the host works either way:
-
-  ```text
-  cpu pinning on: NCPU=8 cpus=8
-  cpu pinning off: NCPU=32 above the 8 cpus of this host
-  ```
-
-- **Running jobs keep their cpus.** A change of `CPU` in `llb.hosts`
-  reaches `sbd` with the `mbd` restart that reads it, and applies to
-  new jobs.
+- **Running jobs keep their cpus.** A job is pinned when it starts
+  and keeps its cpus until it ends.
 - **Restart.** `sbd` takes the cpus of its running jobs back from
   their `cpuset.cpus`, nothing else is saved:
   `job=<jobid> cpuset restored cpus=2`.
-- **Not enough free cpus**, `mbd` and `sbd` disagree on what runs on
-  the host: the job runs unpinned and `sbd` logs
-  `job=<jobid> not pinned: ncpus=4 free=2`.
+- **Not enough free cpus:** the job runs unpinned, with `cpu.max`
+  only, on any cpu of the host, and `sbd` logs
+  `job=<jobid> not pinned: ncpus=2 free=0 of 8 cpus`. This is what
+  happens on a host whose `CPU` in `llb.hosts` is above its real
+  cpus, oversubscribed on purpose: the jobs that fit are pinned, the
+  others run unpinned, also on the cpus of the pinned ones. The host
+  works as before; `sbd` needs no `CPU` value to decide.
 - **Exclusive between jobs only.** The kernel does not reserve the
   cpus: anything outside the job can still run on them. System
   services and login sessions can be kept on a few cpus with systemd,

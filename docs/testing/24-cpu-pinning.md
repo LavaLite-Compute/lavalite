@@ -5,16 +5,15 @@
 Verify that a job is bound to cpus of its own on its host, see
 [CPU Pinning](../admin/05-cgroups.md#cpu-pinning):
 
-- `sbd` asks `mbd` the `CPU` of its host at every register and logs
-  whether it pins.
-- With `CPU` not above the cpus of the host, every job gets its own
-  cpus in `cpuset.cpus` of its cgroup, two jobs never share one.
+- `sbd` logs the cpus it can pin to at startup.
+- Every job gets its own cpus in `cpuset.cpus` of its cgroup while
+  there are free ones, two pinned jobs never share one.
 - With hyperthreading, a job gets the sibling threads of a core
   together.
 - After an `sbd` restart the running jobs keep their cpus and new
   jobs do not get them.
-- With `CPU` above the cpus of the host, jobs run unpinned and the
-  host works as before.
+- With `CPU` above the cpus of the host, the jobs that do not find
+  free cpus run unpinned and the host works as before.
 
 ## Prerequisites
 
@@ -38,13 +37,14 @@ Verify that a job is bound to cpus of its own on its host, see
 
 `src/tests/sim/simqa.sh` runs TEST-353 and TEST-355 on a sim as
 `t_cpuset`, see [simqa](simqa.md). On a box with fewer than 4 cpus
-the sim is oversubscribed and the scenario checks TEST-356 instead.
+the sim is oversubscribed and the scenario checks the unpinned job of
+TEST-356 instead.
 
 ```sh
 sudo SIMQA_ONLY=t_cpuset ./src/tests/sim/simqa.sh
 ```
 
-## TEST-352: Pinning decision in the sbd log
+## TEST-352: The cpus in the sbd log
 
 ### Commands
 
@@ -52,20 +52,20 @@ On `hostA`:
 
 ```sh
 systemctl restart lavalite-sbd
-grep -E "cgroup cpuset cpus|cpu pinning" <sbd log>
+grep "cgroup cpuset cpus" <sbd log>
+nproc
 ```
 
 ### Expected Result
 
 ```text
 cgroup cpuset cpus=8
-cpu pinning on: NCPU=8 cpus=8
 ```
 
 ### Pass Criteria
 
-`cpus` is the number of cpus of the host, `NCPU` its `CPU` in
-`llb.hosts`, pinning `on`.
+`cpus` is the number of cpus of the host, as `nproc` prints, unless a
+site restricted the cpuset above the LavaLite root.
 
 ---
 
@@ -166,37 +166,37 @@ No two running jobs share a cpu after the restart.
 
 ---
 
-## TEST-356: Oversubscribed host, not pinned
+## TEST-356: Oversubscribed host, the overflow runs unpinned
 
 ### Commands
 
-On the `mbd` host, set `CPU` of `hostA` in `llb.hosts` above its
-cpus, for example twice as many, and restart `mbd`. `sbd` registers
-again.
+On the `mbd` host, set `CPU` of `hostA` in `llb.hosts` to twice its
+cpus, `2 × m` with `m` its cpus, and restart `mbd`.
 
 ```sh
-grep "cpu pinning" <sbd log on hostA>
-bsub --machines hostA --cpus 2 hog 100 60
+bsub --machines hostA --cpus <m> sleep 600    # job A
+bsub --machines hostA --cpus <m> hog 100 60   # job B
 ```
 
 On `hostA`:
 
 ```sh
-cat $CG/job_<jobid>/cpuset.cpus
-cat $CG/job_<jobid>/cpu.max
+cat $CG/job_<job A>/cpuset.cpus
+cat $CG/job_<job B>/cpuset.cpus
+cat $CG/job_<job B>/cpu.max
+grep "job=<job B> not pinned" <sbd log>
 ```
 
 Set `CPU` back and restart `mbd`.
 
 ### Expected Result
 
-- The log has `cpu pinning off: NCPU=<n> above the <m> cpus of this
-  host`.
-- `cpuset.cpus` is empty, `cpu.max` is `200000 100000`.
-- The job runs and ends `DONE`, `bhosts` shows `hostA` `ok`.
-- After setting `CPU` back: `cpu pinning on` in the log, new jobs
-  pinned.
+- A has all `m` cpus, B none: its `cpuset.cpus` is empty, `cpu.max`
+  is `<m * 100000> 100000`.
+- The log has `job=<job B> not pinned: ncpus=<m> free=0 of <m> cpus`.
+- Both jobs run, B ends `DONE`, `bhosts` shows `hostA` `ok`.
 
 ### Pass Criteria
 
-The host keeps running jobs, unpinned, while oversubscribed.
+The host keeps running jobs while oversubscribed: what fits is
+pinned, the rest runs unpinned.
