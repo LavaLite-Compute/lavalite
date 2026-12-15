@@ -144,7 +144,6 @@ static int sbd_job_new_reply_err(int64_t job_id, int err)
 static int set_job_env(const struct sbd_job *job)
 {
     char val[LL_BUFSIZ_64];
-    char first_host[MAXHOSTNAMELEN];
 
     /* LL_JOBID */
     snprintf(val, sizeof(val), "%ld", job->job_id);
@@ -162,14 +161,6 @@ static int set_job_env(const struct sbd_job *job)
 
     /* LL_QUEUE */
     if (setenv("LL_QUEUE", job->queue, 1) < 0)
-        return -1;
-
-    /* LL_FIRST_HOST: the host sbd is running on */
-    if (gethostname(first_host, sizeof(first_host)) < 0) {
-        LL_ERR("job=%ld gethostname failed: %m", job->job_id);
-        return -1;
-    }
-    if (setenv("LL_FIRST_HOST", first_host, 1) < 0)
         return -1;
 
     /* LL_HOSTS: scheduler allocation string "hostA:4,hostB:4" */
@@ -258,10 +249,10 @@ static int set_job_env(const struct sbd_job *job)
     if (setenv("LL_CONF_DIR", ll_conf_dir, 1) < 0)
         return -1;
 
-    LL_DEBUG("job=%ld LL_JOBID=%ld LL_JOBPID=%d LL_FIRST_HOST=%s "
-             "LL_QUEUE=%s LL_JOBNAME=%s LL_HOSTS=%s LL_JOBDIR=%s",
-             job->job_id, job->job_id, getpid(), first_host, job->queue,
-             job->job_name, job->hosts, job_dir);
+    LL_DEBUG("job=%ld LL_JOBID=%ld LL_JOBPID=%d LL_QUEUE=%s LL_JOBNAME=%s "
+             "LL_HOSTS=%s LL_JOBDIR=%s",
+             job->job_id, job->job_id, getpid(), job->queue, job->job_name,
+             job->hosts, job_dir);
 
     return 0;
 }
@@ -312,8 +303,10 @@ static int cd_work_dir(const struct sbd_job *job)
     return 0;
 }
 
-static int expand_stdio_path(int64_t job_id, const char *tmpl, char *out,
-                             size_t outsz)
+/* %J and %I: the job id, %R: the rank of this host, 0 unless the job
+ * runs on every host */
+static int expand_stdio_path(const struct sbd_job *job, const char *tmpl,
+                             char *out, size_t outsz)
 {
     if (tmpl == NULL || out == NULL || outsz == 0) {
         LL_ERR("expand_stdio_path: invalid arguments");
@@ -340,7 +333,17 @@ static int expand_stdio_path(int64_t job_id, const char *tmpl, char *out,
             continue;
         }
         if (tmpl[i + 1] == 'J' || tmpl[i + 1] == 'I') {
-            int n = snprintf(out + pos, outsz - pos, "%ld", job_id);
+            int n = snprintf(out + pos, outsz - pos, "%ld", job->job_id);
+            if (n < 0 || (size_t) n >= outsz - pos) {
+                errno = ENAMETOOLONG;
+                return -1;
+            }
+            pos += (size_t) n;
+            i++;
+            continue;
+        }
+        if (tmpl[i + 1] == 'R') {
+            int n = snprintf(out + pos, outsz - pos, "%d", job->host_rank);
             if (n < 0 || (size_t) n >= outsz - pos) {
                 errno = ENAMETOOLONG;
                 return -1;
@@ -375,17 +378,25 @@ static int define_regular_stdio(const struct sbd_job *job,
     snprintf(stdin_path, PATH_MAX, "%s",
              job->in_file[0] ? job->in_file : "/dev/null");
 
+    /* a job on every host: a file per host, as stdout.%J.%R, the
+     * copies share the job id */
     snprintf(stdout_path, PATH_MAX, "stdout.%ld", job->job_id);
+    if (job->flags & JOB_FLAG_EVERY_HOST)
+        snprintf(stdout_path, PATH_MAX, "stdout.%ld.%d", job->job_id,
+                 job->host_rank);
     if (job->out_file[0] != 0) {
-        if (expand_stdio_path(job->job_id, job->out_file,
+        if (expand_stdio_path(job, job->out_file,
                               expanded, sizeof(expanded)) < 0)
             return -1;
         snprintf(stdout_path, PATH_MAX, "%s", expanded);
     }
 
     snprintf(stderr_path, PATH_MAX, "stderr.%ld", job->job_id);
+    if (job->flags & JOB_FLAG_EVERY_HOST)
+        snprintf(stderr_path, PATH_MAX, "stderr.%ld.%d", job->job_id,
+                 job->host_rank);
     if (job->err_file[0] != 0) {
-        if (expand_stdio_path(job->job_id, job->err_file,
+        if (expand_stdio_path(job, job->err_file,
                               expanded, sizeof(expanded)) < 0)
             return -1;
         snprintf(stderr_path, PATH_MAX, "%s", expanded);
@@ -406,7 +417,7 @@ static int define_service_stdio(const struct sbd_job *job,
 
     int cc;
     if (job->out_file[0] != 0) {
-        if (expand_stdio_path(job->job_id, job->out_file,
+        if (expand_stdio_path(job, job->out_file,
                               expanded, sizeof(expanded)) < 0)
             return -1;
         snprintf(stdout_path, PATH_MAX, "%s", expanded);
@@ -418,7 +429,7 @@ static int define_service_stdio(const struct sbd_job *job,
     }
 
     if (job->err_file[0] != 0) {
-        if (expand_stdio_path(job->job_id, job->err_file,
+        if (expand_stdio_path(job, job->err_file,
                               expanded, sizeof(expanded)) < 0)
             return -1;
         snprintf(stderr_path, PATH_MAX, "%s", expanded);

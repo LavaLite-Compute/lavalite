@@ -17,6 +17,8 @@ Verify `bsub --every-host`, see `bsub(1)` and the [admin guide](../admin/02-queu
   TERM handler.
 - The ranks survive an `mbd` restart and compaction. `bhist -l` shows
   each host's part.
+- Every copy writes its own stdout and stderr: `stdout.<jobid>.<rank>`
+  by default, `%R` in `-o` and `-e`.
 
 ## Prerequisites
 
@@ -33,20 +35,26 @@ Verify `bsub --every-host`, see `bsub(1)` and the [admin guide](../admin/02-queu
 `bhist` prints the raw wait status: exit code 3 is `exit_status: 768`,
 killed by SIGKILL `exit_status: 9`.
 
-Every copy opens the same `--stdout` path. On a directory every host
-sees, the copies write over each other: the tests send it to `/tmp`,
-local to each host, and read the head host's.
+Every copy writes its own stdout and stderr: `stdout.<jobid>.<rank>`
+by default, or `-o out.%J.%R`. A `-o` without `%R` is one file for
+all copies: on a directory every host sees they write over each
+other.
 
 ### Job scripts
 
 ```sh
 mkdir -p $HOME/eh
 
-# every copy writes its environment, then sleeps $1
+# every copy writes its environment, then sleeps 5
 cat > $HOME/eh/env.sh <<'EOF'
 #!/bin/sh
-env | grep '^LL_\|^CUDA' | sort > $HOME/eh/$LL_JOBID.$LL_HOST_RANK
-sleep ${1:-5}
+P="$LL_JOBID.$LL_HOST_RANK `hostname`"
+F=$HOME/eh/$LL_JOBID.$LL_HOST_RANK
+echo "$P `date +%T` start"
+env | grep '^LL_\|^CUDA' | sort > $F
+echo "$P `date +%T` env written to $F, sleep 5"
+sleep 5
+echo "$P `date +%T` done"
 EOF
 
 # rank $1 exits 0 at once, the others sleep $2
@@ -389,21 +397,51 @@ bjobs -a <jobid>
 What each host did survives restart and compaction. Without the rank
 records `hostB` reported the job missing and it was requeued.
 
+### TEST-357: stdout and stderr per host
+
+#### Commands
+
+```sh
+cd $HOME/eh
+bsub --machines hostA,hostB --every-host $HOME/eh/env.sh
+bsub --machines hostA,hostB --every-host -o out.%J.%R -e err.%J.%R \
+    $HOME/eh/env.sh
+bsub --machines hostA $HOME/eh/env.sh
+# after the three are DONE
+ls stdout.* stderr.* out.* err.*
+```
+
+#### Expected Result
+
+- First job: `stdout.<jobid>.0` and `stdout.<jobid>.1`, and the same
+  for `stderr`, each with the `start`, `env` and `done` lines of its
+  own rank only.
+- Second job: `out.<jobid>.0`, `out.<jobid>.1`, `err.<jobid>.0`,
+  `err.<jobid>.1`.
+- Third job, one host: `stdout.<jobid>` and `stderr.<jobid>`, no
+  rank in the name.
+
+#### Pass Criteria
+
+No line of one copy is lost to another: every copy writes its own
+file.
+
 ---
 
 ## Completion Criteria
 
 - Every host runs one copy, in its own cgroup, with its rank.
 - `--machines` order is the rank order, a host twice is refused.
-- A failure kills the rest, a reject or a lost host requeues the job.
-- A told-to-end job is not killed by `mbd`.
+- A failed copy does not stop the others, a reject or a lost host
+  requeues the job.
+- Every copy writes its own stdout and stderr.
 - A down host is `UNKNOWN`, `bkill -s 9` ends the job.
 - Ranks survive `mbd` restart and compaction, `bhist -l` shows them.
 
 ## Automation
 
 `simqa.sh` runs most of these on its sims: `t_every_host_done`,
-`t_every_host_fail`, `t_every_host_bkill`, `t_every_host_reject`,
+`t_every_host_stdio`, `t_every_host_fail`, `t_every_host_bkill`, `t_every_host_reject`,
 `t_every_host_mbd_restart`, `t_every_host_sbd_down`,
 `t_every_host_sbd_down_kill9`, `t_every_host_bkill_trap`,
 `t_machines_order`, see [simqa](simqa.md). `peers.py` and real

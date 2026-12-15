@@ -112,13 +112,16 @@ desktop session or display server are not propagated.
 
 **-o**, **--stdout** *path*
 :   Write standard output to *path*. The string **%J** in the path
-    is replaced by the job ID. Default is **stdout.**_jobid_ in the
-    working directory.
+    is replaced by the job ID, **%R** by the rank of the host, **0**
+    unless the job runs with **--every-host**. Default is
+    **stdout.**_jobid_ in the working directory, with
+    **--every-host** **stdout.**_jobid_**.**_rank_: one file per
+    copy.
 
 **-e**, **--stderr** *path*
-:   Write standard error to *path*. The string **%J** in the path
-    is replaced by the job ID. Default is **stderr.**_jobid_ in the
-    working directory.
+:   Write standard error to *path*, **%J** and **%R** as for
+    **--stdout**. Default is **stderr.**_jobid_ in the working
+    directory, with **--every-host** **stderr.**_jobid_**.**_rank_.
 
 **-i**, **--stdin** *path*
 :   Read standard input from *path*. Default is /dev/null.

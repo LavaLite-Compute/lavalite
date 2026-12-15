@@ -942,6 +942,46 @@ t_every_host_done()
     pass $T
 }
 
+# stdout and stderr per host: %R is the rank in --stdout, and without
+# --stdout a job on every host writes stdout.<jobid>.<rank>, one file
+# per copy, a job on one host stdout.<jobid> as before
+t_every_host_stdio()
+{
+    local T=every_host_stdio
+    mkdir -p $QA/every; chmod 777 $QA/every
+    cat > $QA/every_echo.sh <<END
+#!/bin/sh
+echo "out rank=\$LL_HOST_RANK"
+echo "err rank=\$LL_HOST_RANK" >&2
+END
+    chmod 755 $QA/every_echo.sh
+
+    local j=$(as_user bsub -o $QA/every/out.%J.%R -e $QA/every/err.%J.%R \
+        -m worker1,worker2 --every-host $QA/every_echo.sh 2>&1 | grep -oP 'Job <\K[0-9]+')
+    wait_state $j DONE 20 || { fail $T "no DONE: $(jstate $j)"; return; }
+    for r in 0 1; do
+        grep -q "^out rank=$r\$" $QA/every/out.$j.$r &&
+        grep -q "^err rank=$r\$" $QA/every/err.$j.$r ||
+            { fail $T "%R: no out/err.$j.$r, see $QA/every"; return; }
+    done
+
+    local k=$(as_user "cd $QA/every; bsub -m worker1,worker2 --every-host $QA/every_echo.sh" \
+        2>&1 | grep -oP 'Job <\K[0-9]+')
+    wait_state $k DONE 20 || { fail $T "default: no DONE: $(jstate $k)"; return; }
+    for r in 0 1; do
+        grep -q "^out rank=$r\$" $QA/every/stdout.$k.$r &&
+        grep -q "^err rank=$r\$" $QA/every/stderr.$k.$r ||
+            { fail $T "default: no stdout/stderr.$k.$r, see $QA/every"; return; }
+    done
+
+    local l=$(as_user "cd $QA/every; bsub -m worker1 $QA/every_echo.sh" \
+        2>&1 | grep -oP 'Job <\K[0-9]+')
+    wait_state $l DONE 20 || { fail $T "one host: no DONE: $(jstate $l)"; return; }
+    grep -q "^out rank=0\$" $QA/every/stdout.$l ||
+        { fail $T "one host: no stdout.$l, see $QA/every"; return; }
+    pass $T
+}
+
 t_every_host_fail()
 {
     local T=every_host_fail
@@ -1153,7 +1193,7 @@ for t in ${SIMQA_ONLY:-t_kill9_running t_kill9_disp t_kill9_all \
          t_retention t_suspend_restart t_gpu_multihost t_manifest_removed \
          t_finish_reused_id t_user_max_cpus t_linger t_setsid_signals \
          t_setsid_kill9 t_linger_sbd_restart t_no_children \
-         t_terminate_setsid t_every_host_done t_every_host_fail \
+         t_terminate_setsid t_every_host_done t_every_host_stdio t_every_host_fail \
          t_every_host_bkill t_every_host_reject t_machines_order \
          t_every_host_mbd_restart t_every_host_sbd_down \
          t_every_host_sbd_down_kill9 t_every_host_bkill_trap t_cpuset \

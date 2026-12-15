@@ -596,6 +596,10 @@ nothing:
   started and the job goes back to `PEND`: the job never ran on
   every host.
 - `bkill` signals every copy.
+- Every copy writes its own output: `stdout.<jobid>.<rank>` and
+  `stderr.<jobid>.<rank>` by default, or `-o out.%J.%R`. A path
+  without `%R` is one file for all the copies, they write over each
+  other.
 
 While `mbd` waits for every host to report its finish after a reject,
 `bjobs` shows `ENDING`. The usage reported at the end is
