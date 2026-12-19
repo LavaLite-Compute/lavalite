@@ -26,7 +26,8 @@ enum job_list_id {
 
 /* The job on one of its hosts: its cgroup there. The rank is the index
  * in run_hosts[]. A job of one host, or started on its first host only,
- * has rank 0. */
+ * has rank 0.
+ */
 struct job_rank {
     pid_t pid;                  /* 0: no pid from that host yet */
     enum rank_end end;          /* RANK_END_NONE while running there */
@@ -92,7 +93,8 @@ struct job_data {
     time_t fork_time;     /* sbd forked, pid received by mbd    */
     time_t pid_wait_time; /* waiting for the pid since, not logged,
                            * set at dispatch and at sbd register,
-                           * 0 once the pid is received             */
+                           * 0 once the pid is received
+                           */
     time_t end_time;      /* job exited (DONE or EXIT)          */
     time_t susp_time;
     time_t unknown_time;
@@ -101,7 +103,8 @@ struct job_data {
     time_t signal_time;
     int32_t run_limit;  /* seconds, enforced by mbd, 0 = none      */
     time_t run_start;   /* first fork_time, kept across relocations,
-                         * the run limit counts from here            */
+                         * the run limit counts from here
+                         */
     struct mbd_queue *queue;
     char project[LL_BUFSIZ_256];
     char name[LL_BUFSIZ_64];
@@ -113,21 +116,22 @@ struct job_data {
     int32_t
         dep_refcnt; /* pending jobs whose deps still reference this job_id */
     int deps_done;  /* dependency consumed at first dispatch, never
-                     * evaluated again, see job_deps_release() */
+                     * evaluated again, see job_deps_release()
+                     */
     struct job_resources res; /* requested at submit */
     int run_nhosts;           /* the number of hosts where the job will run */
     struct mbd_host **run_hosts;
     /* one per host, parallel to run_hosts[], allocated with it, see
      * job_ranks_alloc(). A job on every host uses them all, any other
-     * job rank 0. */
+     * job rank 0.
+     */
     struct job_rank *ranks;
-    int ranks_forked; /* hosts that sent their pid */
-    int ranks_done;   /* hosts done, the job ends when all are */
     enum job_end ending;
     int ending_rank;
     time_t ending_time;
     struct job_res_usage usage; /* cpu summed, memory and swap the peak
-                                 * of any host */
+                                 * of any host
+                                 */
     char gpu_assigned[LL_BUFSIZ_64];
     int64_t array_id;    /* 0 = ordinary job */
     int32_t array_index; /* valid only when array_id != 0 */
@@ -136,12 +140,14 @@ struct job_data {
     int32_t array_stride;
     /* head only (array_id == job_id): elements not yet finished.
      * Blocks compaction from purging the head while > 0 — see
-     * job_move_list()/events_rebuild(). Zero on ordinary jobs. */
+     * job_move_list()/events_rebuild(). Zero on ordinary jobs.
+     */
     int32_t array_element_cnt;
     /* NULL for ordinary jobs. Set by service_start_instance() right
      * after job_prepare(), before job_commit(). Same job_id/job_data
      * is reused across service restarts, so this never needs
-     * updating once set -- see service_instance.job_id instead. */
+     * updating once set -- see service_instance.job_id instead.
+     */
     struct service_instance *svc_inst;
 };
 
@@ -197,7 +203,8 @@ struct mbd_host {
     int num_cpus_used; /* CPUs consumed by running jobs on this host */
     time_t taint_time; /* HOST_TAINTED set at, 0 if not tainted */
     int stale;         /* not in the config, built by replay for jobs
-                        * that reference it, never registers an sbd */
+                        * that reference it, never registers an sbd
+                        */
 };
 
 struct mbd_queue {
@@ -221,7 +228,8 @@ struct mbd_queue {
     struct ll_hash
         user_hash; /* expanded user membership, empty = all allowed */
     int stale;     /* not in the config, built by replay for jobs that
-                    * reference it, never dispatches */
+                    * reference it, never dispatches
+                    */
 };
 
 struct mbd_group {
@@ -246,7 +254,8 @@ struct mbd_token_pool {
 #define SCHED_PLAN_MAX 1024
 #define SCHED_TIMER 2
 /* seconds a connected sbd has to report the pid of a dispatched job,
- * also the period of the check */
+ * also the period of the check
+ */
 #define PID_TIMEOUT 20
 /* seconds a host stays tainted after its sbd rejected a job */
 #define TAINT_TIME 60
@@ -294,7 +303,8 @@ struct service_data {
     char queue[LL_BUFSIZ_64];
     enum service_restart restart;
     char token_env[LL_BUFSIZ_64]; /* TOKEN_ENV: env name the app reads its
-                                   * token from, empty means no token */
+                                   * token from, empty means no token
+                                   */
     struct ll_list instances;    /* active instances of this service */
     int stale;                   /* not in the config, built by replay */
 };
@@ -304,13 +314,16 @@ struct service_instance {
     struct service_data *svc;    /* owning service definition */
     uid_t uid;                   /* the userid running the service */
     int port;    /* external port on run_host, picked by sbd and recorded
-                  * from BATCH_NEW_JOB_REPLY, reset to 0 on restart */
+                  * from BATCH_NEW_JOB_REPLY, reset to 0 on restart
+                  */
     int64_t job_id;
     char run_host[LL_BUFSIZ_64];  /* set at RUNNING, reset on restart */
     char token[LL_BUFSIZ_64];     /* per instance secret, kept across
-                                   * restarts, logged in JOB_NEW */
+                                   * restarts, logged in JOB_NEW
+                                   */
     int chan_id;    /* client waiting on the deferred BATCH_SERVICE_START_ACK,
-                     * -1 once acked, after restart and after replay */
+                     * -1 once acked, after restart and after replay
+                     */
     struct wire_job_submit pend_ws;
     struct protocol_header pend_hdr;
     enum svc_status status;
@@ -469,6 +482,9 @@ int job_hosts_connected(const struct job_data *);
 /* everyhost.c, bsub --every-host */
 int job_every_host(const struct job_data *);
 int job_ranks_alloc(struct job_data *);
+int job_ranks_forked(const struct job_data *);
+int job_ranks_done(const struct job_data *);
+int every_host_rank(const struct job_data *, const struct mbd_host *);
 void job_ranks_free(struct job_data *);
 void job_ranks_reset(struct job_data *);
 void job_rank_done(struct job_data *, int, enum rank_end, int32_t,

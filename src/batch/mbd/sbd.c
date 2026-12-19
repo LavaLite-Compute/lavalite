@@ -29,9 +29,16 @@ static int build_sbd_run_list(struct mbd_host *n,
         int rank = job_sbd_rank(job, n);
         if (rank < 0)
             continue;
-        /* a host done with a job on every host forgot it */
-        if (job_every_host(job) && job->ranks[rank].end != RANK_END_NONE)
-            continue;
+        if (job_every_host(job)) {
+            /*
+             * the host is still in run_hosts[], its rank, but its copy
+             * finished and sbd dropped the job after the finish ack:
+             * nothing of the job runs there anymore, not in the list
+             * sent to its sbd
+             */
+            if (job->ranks[rank].end != RANK_END_NONE)
+                continue;
+        }
         count++;
     }
 
@@ -54,6 +61,7 @@ static int build_sbd_run_list(struct mbd_host *n,
             continue;
         pid_t pid = job->pid;
         if (job_every_host(job)) {
+            /* done on this host, see above */
             if (job->ranks[rank].end != RANK_END_NONE)
                 continue;
             pid = job->ranks[rank].pid;
@@ -430,7 +438,8 @@ int mbd_dispatch_job(struct job_data *job)
         }
     }
     /* every dispatch starts its ranks from nothing, a job of one host
-     * uses rank 0 */
+     * uses rank 0
+     */
     job_ranks_reset(job);
 
     struct wire_job_start ws;
@@ -486,7 +495,8 @@ int mbd_dispatch_job(struct job_data *job)
         /* the job holds num_gpus on every host, as reset_host_resources()
          * frees and the replay charges them. Which ids it uses there
          * only its own processes know, gpu_assigned names the first
-         * host's */
+         * host's
+         */
         for (int i = 1; i < job->run_nhosts; i++)
             gpu_ids_mark_inuse(&job->run_hosts[i]->res.gpu,
                                job->res.num_gpus);
@@ -499,7 +509,8 @@ int mbd_dispatch_job(struct job_data *job)
 
     /* one message per host for a job on every host, each with its rank
      * and the gpu ids assigned on that host. gpu_assigned of the job
-     * names the first host's */
+     * names the first host's
+     */
     for (int i = 0; i < nsend; i++) {
         struct mbd_host *rh = job->run_hosts[i];
 
@@ -527,11 +538,12 @@ int mbd_dispatch_job(struct job_data *job)
             }
             /* the others got it: this host never sends its pid, the
              * pid timeout drops its sbd, which then reports the job
-             * missing, see every_host_missing() */
+             * missing, see every_host_missing()
+             */
             continue;
         }
 
-        LL_INFO("job=%ld rank=%d sent to host=%s", job->job_id, i,
+        LL_INFO("job=%ld rank=%d enqueued to host=%s", job->job_id, i,
                 rh->net.name);
     }
 

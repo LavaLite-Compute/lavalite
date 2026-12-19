@@ -42,11 +42,15 @@ share a `job_<jobid>`, though each numbers its jobs from 1. See
 
 `sbd` creates both levels at startup and writes `+memory +cpu` in
 `cgroup.subtree_control` of each: a level that does not hand the
-controllers down leaves the job cgroups without them. Then it writes
-`+cpuset`, separately: without it there is no pinning, the rest works
-the same. A fixed path is
-used, not the cgroup `sbd` itself was started in, so `sbd` works the
-same from systemd and from a terminal.
+controllers down leaves the job cgroups without them.
+
+`sbd` then enables `cpuset` the same way, as a separate step. If that
+fails, for example because `cpuset` is not enabled above the LavaLite
+root, jobs run unpinned and everything else still works.
+
+The tree is always at `LL_CGROUP_ROOT`, never under the cgroup `sbd`
+was started in, so it is the same whether `sbd` runs from systemd or
+from a terminal.
 
 `LL_CGROUP_ROOT` in `ll.conf` replaces the root, the host is always
 added, see `ll.conf(5)`.
@@ -68,9 +72,10 @@ added, see `ll.conf(5)`.
 
 Notes:
 
-- `cpu.max` is a quota: the job gets `ncpus` CPUs worth of time per
-  100 ms period. Where the job is pinned, it is also bound to its own
-  cpus, see [CPU Pinning](#cpu-pinning). It is written either way.
+- `cpu.max` limits how much CPU time the job gets: `ncpus` CPUs' worth
+  in every 100 ms. It is written for every job. A pinned job is also
+  limited in where it runs, its own cpus: see
+  [CPU Pinning](#cpu-pinning).
 - A job over its `memory.max` is handled by the kernel: the OOM
   killer kills a process inside the job cgroup, nothing outside it.
   Swap is not limited: `sbd` writes no `memory.swap.max`.

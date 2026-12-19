@@ -153,7 +153,8 @@ static const char *rank_end_str(int32_t end)
 
 /* -----------------------------------------------------------------------
  * compact history table
- * ----------------------------------------------------------------------- */
+ * -----------------------------------------------------------------------
+ */
 
 struct col_widths {
     int jobid;
@@ -294,7 +295,8 @@ static void print_job_compact(const struct job_hist_info *j,
 /* -----------------------------------------------------------------------
  * print_job_full: sidecar + event sequence
  * used by both bhist <job_id> and bhist -l
- * ----------------------------------------------------------------------- */
+ * -----------------------------------------------------------------------
+ */
 
 static void print_job_full(const struct job_hist_info *j)
 {
@@ -368,7 +370,8 @@ static void print_job_full(const struct job_hist_info *j)
             run_hosts = e->run_hosts;
 
         /* a job of one host: its rank 0 finish is the job's, the
-         * Finished line says it. A reject or a lost job is shown */
+         * Finished line says it. A reject or a lost job is shown
+         */
         if (e->type == EVENT_JOB_RANK_FINISH && j->num_hosts == 1
             && (e->rank_end == RANK_END_DONE || e->rank_end == RANK_END_EXIT))
             continue;
@@ -389,9 +392,10 @@ static void print_job_full(const struct job_hist_info *j)
         case EVENT_JOB_RANK_FORK:
             if (j->num_hosts > 1) {
                 rank_host(run_hosts, e->rank, host, sizeof(host));
-                printf("  rank %d on %s", e->rank, host);
+                printf("  rank %d on %s pid: %d", e->rank, host, (int) e->pid);
+            } else {
+                printf("  pid: %d", (int) e->pid);
             }
-            printf("  pid: %d", (int) e->pid);
             if (e->service_port != 0)
                 printf(" port: %d", e->service_port);
             break;
@@ -482,7 +486,8 @@ static int parse_job_ref(const char *s, int64_t *job_id, int64_t *array_id,
 
 /* -----------------------------------------------------------------------
  * Main
- * ----------------------------------------------------------------------- */
+ * -----------------------------------------------------------------------
+ */
 
 static void usage(void)
 {

@@ -202,6 +202,10 @@ in the job cgroup of its host.
 
 ### TEST-345: `peers.py`, role from its own protocol
 
+Real hosts only: `peers.py --role join` finds the head by comparing
+its host name with `LL_HEAD_HOST`, and every sim on a box has the host
+name of that box.
+
 #### Commands
 
 ```sh

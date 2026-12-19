@@ -216,7 +216,8 @@ static int count_machines(const char *machines)
 }
 
 /* a host named twice in --machines: return 1 and the name in dup. Only
- * the names as written, mbd also checks the members of groups */
+ * the names as written, mbd also checks the members of groups
+ */
 static int machines_dup(const char *machines, char *dup, size_t dupsz)
 {
     char buf[4096];
@@ -278,7 +279,7 @@ int main(int argc, char **argv)
 
     int c;
     while ((c = getopt_long(argc, argv,
-                            "q:J:P:C:n:N:M:s:g:G:T:xEm:o:e:i:Ha:b:t:W:w:hV",
+                            "+q:J:P:C:n:N:M:s:g:G:T:xEm:o:e:i:Ha:b:t:W:w:hV",
                             opts, NULL)) != -1) {
         switch (c) {
         case 'q':
@@ -487,7 +488,8 @@ int main(int argc, char **argv)
     }
 
     /* without --queue mbd picks LL_DEFAULT_QUEUE, its name is not in
-     * the submit reply */
+     * the submit reply
+     */
     if (js.queue != NULL)
         fprintf(stdout, "Job <%ld> is submitted to queue <%s>.\n", job_id,
                 js.queue);

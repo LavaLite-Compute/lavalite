@@ -57,7 +57,8 @@ void job_free(struct job_data *job)
 }
 
 /* a job asking for more CPUs than the queue's USER_MAX_CPUS could
- * never run there */
+ * never run there
+ */
 static int queue_cpus_fit(const struct mbd_queue *q, const struct job_data *job)
 {
     if (q->user_max_cpus < 0)
@@ -220,7 +221,8 @@ static int machines_hash_insert_token(struct ll_hash *h, const char *tok)
 }
 
 /* the hosts of --machines, groups expanded. Returns how many names were
- * listed: more than h->nentries, a host is there twice */
+ * listed: more than h->nentries, a host is there twice
+ */
 int machines_hash_populate(struct ll_hash *h, const char *machines)
 {
     char buf[LL_BUFSIZ_4K];
@@ -597,31 +599,25 @@ void reset_host_resources(struct job_data *job)
     }
 }
 
-/* The rank of host n in the job, the index in run_hosts[], if the sbd
- * of n runs the job, else -1. A job on every host runs on all its
- * hosts, any other job on its first host only.
+/*
+ * The copy of the job host n runs: its index in run_hosts[], -1 if
+ * none. Without --every-host only the first host runs a copy.
  */
 int job_sbd_rank(const struct job_data *job, const struct mbd_host *n)
 {
-    if (job->run_nhosts <= 0)
+    if (job_every_host(job))
+        return every_host_rank(job, n);
+
+    if (job->run_nhosts == 0)
         return -1;
-
-    if (!job_every_host(job)) {
-        if (job->run_hosts[0] == n)
-            return 0;
+    if (job->run_hosts[0] != n)
         return -1;
-    }
-
-    for (int i = 0; i < job->run_nhosts; i++) {
-        if (job->run_hosts[i] == n)
-            return i;
-    }
-
-    return -1;
+    return 0;
 }
 
 /* 1 if the sbd of every host running the job is connected. A host of
- * a job on every host that is done does not count. */
+ * a job on every host that is done does not count.
+ */
 int job_hosts_connected(const struct job_data *job)
 {
     if (!job_every_host(job)) {
@@ -938,7 +934,8 @@ void job_register(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
         } else {
             /* job_find_array() walks job_id one-by-one from the head,
              * so a gap here (next_job_id() skipped a used id) breaks
-             * that lookup for every later element. */
+             * that lookup for every later element.
+             */
             assert(job->job_id == prev_id + 1);
         }
         prev_id = job->job_id;
@@ -1035,7 +1032,8 @@ struct job_data *job_find_array(int64_t array_id, int32_t array_index)
     /* head->array_id == head->job_id only for the actual head -- any
      * other array element carries a nonzero array_id too, pointing
      * at the head, so array_id alone can't tell "ordinary job" from
-     * "array element that isn't the head". */
+     * "array element that isn't the head".
+     */
     if (head == NULL || head->array_id != head->job_id)
         return NULL;
 
@@ -1162,7 +1160,8 @@ int job_dep_satisfied(const struct job_data *job)
 
     /* consumed at the first dispatch: a job back to pending after a
      * reject or a missing report has its dependency satisfied, the
-     * jobs it referenced may be purged by now */
+     * jobs it referenced may be purged by now
+     */
     if (job->deps_done)
         return 1;
 
@@ -1278,7 +1277,8 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
     }
 
     /* frozen: no ack, sbd keeps the job and resends until the config
-     * is fixed and the job heals, see replay_mark_orphans() */
+     * is fixed and the job heals, see replay_mark_orphans()
+     */
     if (job->list_id == JOB_LIST_ORPHAN) {
         LL_ERRX("job=%ld is orphan, reply from sbd=%s not acked",
                 r.job_id, host->net.name);
@@ -1286,7 +1286,8 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
     }
 
     /* a job on every host: one reply per host, see everyhost.c. A
-     * finished one falls through, killed by bkill -s 9 */
+     * finished one falls through, killed by bkill -s 9
+     */
     if (job_every_host(job) && job->list_id == JOB_LIST_RUN) {
         every_host_reply(job, host, &r, hdr->status);
         return;
@@ -1302,7 +1303,8 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
     // Something went really wrong
     if (r.state == JOB_PENDING) {
         /* sbd rejected a job that bkill -s 9 already finished, the
-         * messages crossed, see kill_running_job() */
+         * messages crossed, see kill_running_job()
+         */
         if (job->list_id == JOB_LIST_FINISH) {
             LL_INFO("job=%ld finished, reject from sbd=%s dropped",
                     r.job_id, host->net.name);
@@ -1325,7 +1327,8 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
     int duplicate = 0;
     /* bkill -s 9 finished the job while sbd was starting it, the
      * messages crossed: ack the pid so sbd moves on to the finish,
-     * change nothing, see kill_running_job() */
+     * change nothing, see kill_running_job()
+     */
     if (job->list_id == JOB_LIST_FINISH) {
         LL_INFO("job=%ld finished, pid=%d from sbd=%s acked and discarded",
                 r.job_id, r.pid, host->net.name);
@@ -1343,7 +1346,8 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
         job->pid_wait_time = 0; /* got the pid, done waiting */
         job->state = JOB_RUNNING;
         /* the run limit counts from the first fork, a relocated job
-         * keeps its original run_start */
+         * keeps its original run_start
+         */
         if (job->run_start == 0)
             job->run_start = job->fork_time;
         /* sbd owns the endpoint, mbd records it with the pid
@@ -1352,7 +1356,6 @@ void mbd_new_job_reply(struct mbd_host *host, XDR *xdrs,
         /* the job on its one host is rank 0 */
         job->ranks[0].pid = job->pid;
         job->ranks[0].fork_time = job->fork_time;
-        job->ranks_forked = 1;
         event_job_rank_fork(job, 0);
     }
 
@@ -1423,7 +1426,8 @@ void job_end(struct job_data *job, int failed,
 
 /* Tell sbd it can forget the finish of job_id: mbd took it, or will
  * never need it. Only an orphan is not acked, it needs its finish
- * when the config is fixed. */
+ * when the config is fixed.
+ */
 void job_finish_ack(struct mbd_host *n, int64_t job_id)
 {
     struct wire_job_ack ack;
@@ -1465,7 +1469,8 @@ void mbd_job_finish(struct mbd_host *n, XDR *xdrs)
     }
 
     /* frozen: no ack, sbd keeps the finish and resends it until the
-     * config is fixed and the job heals, see replay_mark_orphans() */
+     * config is fixed and the job heals, see replay_mark_orphans()
+     */
     if (job->list_id == JOB_LIST_ORPHAN) {
         LL_ERRX("job=%ld is orphan, finish from sbd=%s not acked",
                 f.job_id, n->net.name);
@@ -1474,7 +1479,8 @@ void mbd_job_finish(struct mbd_host *n, XDR *xdrs)
 
     /* the job must have been dispatched to this host, otherwise the
      * finish is not for this job, as when its id was reused after the
-     * mbd state was removed: ignored and acked, mbd never needs it */
+     * mbd state was removed: ignored and acked, mbd never needs it
+     */
     if (job->state == JOB_PENDING) {
         LL_ERRX("job=%ld is pending, finish from sbd=%s ignored",
                 job->job_id, n->net.name);
@@ -1504,7 +1510,8 @@ void mbd_job_finish(struct mbd_host *n, XDR *xdrs)
     }
 
     /* a job on every host: one finish per host, see everyhost.c. A
-     * finished one falls through, killed by bkill -s 9 */
+     * finished one falls through, killed by bkill -s 9
+     */
     if (job_every_host(job) && job->list_id == JOB_LIST_RUN) {
         every_host_finish(job, n, &f);
         return;
@@ -1555,7 +1562,8 @@ char *job_state_str(int state)
 
 /* a stopped or continued job changes state on every host it runs on,
  * not only on the first one that got the signal, the same walk as
- * reset_host_resources(). Called after job->state changed */
+ * reset_host_resources(). Called after job->state changed
+ */
 static void job_hosts_state(struct job_data *job)
 {
     for (int i = 0; i < job->run_nhosts; i++) {
@@ -1613,7 +1621,8 @@ void mbd_job_signal_reply(struct mbd_host *n, XDR *xdrs,
     /* the state change is logged, a restart must find the job as sbd
      * left it: a suspended job comes back suspended, see
      * replay_job_susp(). A SIGCONT to a job already running changes
-     * nothing, see signal_one_job() */
+     * nothing, see signal_one_job()
+     */
     if ((sig.sig == SIGSTOP || sig.sig == SIGTSTP)
         && job->state == JOB_RUNNING) {
         job->state = JOB_SUSPENDED;
@@ -1661,7 +1670,8 @@ void mbd_assert_counters(void)
         int num_gpu_used = 0;
 
         /* free_cpu < 0 is legal: NCPU lowered in llb.hosts while jobs
-         * ran, the host drains and gets nothing new */
+         * ran, the host drains and gets nothing new
+         */
 
         for (je = run_jobs_list.head; je != NULL; je = je->next) {
             struct job_data *job = (struct job_data *) je;
@@ -1700,7 +1710,8 @@ void mbd_assert_counters(void)
 
         /* gpu ids in use on the host. More asked than the host has is
          * legal after its GPU count was lowered under running jobs:
-         * then all are in use, see gpu_ids_mark_inuse() */
+         * then all are in use, see gpu_ids_mark_inuse()
+         */
         int gpu_used = h->res.gpu.count - gpu_ids_count_free(&h->res.gpu);
         if (num_gpu_used > h->res.gpu.count)
             num_gpu_used = h->res.gpu.count;
@@ -1900,7 +1911,8 @@ static int finish_pending_job(struct job_data *job,
     job->signal_time = job->end_time = time(NULL);
 
     /* a pending orphan is killed by bkill -s 9 only, its queue may be
-     * stale and was not counted, see replay_rebuild_counters() */
+     * stale and was not counted, see replay_rebuild_counters()
+     */
     struct ll_list *from = &pend_jobs_list;
     if (job->list_id == JOB_LIST_ORPHAN)
         from = &orphan_jobs_list;
@@ -2045,7 +2057,8 @@ static int signal_one_job(uint32_t uid, struct job_data *job,
     }
 
     /* frozen until the config is fixed, see replay_mark_orphans().
-     * Only bkill -s 9 gets through, it ends the job for good. */
+     * Only bkill -s 9 gets through, it ends the job for good.
+     */
     if (job->list_id == JOB_LIST_ORPHAN && req->sig != SIGKILL) {
         LL_ERRX("job=%ld is orphan, signal=%d refused", job->job_id,
                 req->sig);
@@ -2064,7 +2077,8 @@ static int signal_one_job(uint32_t uid, struct job_data *job,
     }
 
     /* a SIGCONT to a running job goes to sbd anyway: harmless to a
-     * running process, and it frees one mbd wrongly thinks running */
+     * running process, and it frees one mbd wrongly thinks running
+     */
     if (req->sig == SIGCONT && job->state == JOB_PENDING) {
         LL_DEBUG("job_signal: job=%ld SIGCONT no-op", job->job_id);
         return MBD_OK;
@@ -2266,7 +2280,8 @@ int jobs_signal(XDR *xdrs, int chan_id, const struct protocol_header *hdr)
             if (signal_array(hdr->uid, job, &req) > 0)
                 return enqueue_header(chan_id, BATCH_JOB_SIGNAL_ACK, MBD_OK);
             /* every element already finished -- fall through, job
-             * (the head) still resolves and reports EINVAL below */
+             * (the head) still resolves and reports EINVAL below
+             */
         }
     }
 

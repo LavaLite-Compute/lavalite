@@ -30,7 +30,8 @@ static int job_finish_period = 3600;
 /* The manifest is created only by events_init() and the rebuild: a
  * manifest missing here was removed under us, the jobs in memory are
  * no longer on disk. No O_CREAT, a new file would likely get the
- * freed inode back and pass the inode check below */
+ * freed inode back and pass the inode check below
+ */
 static FILE *open_manifest(void)
 {
     int fd = open(manifest_path, O_WRONLY | O_APPEND);
@@ -224,7 +225,8 @@ static void replay_rebuild_counters(void)
             job_deps_hold(job);
     }
     /* an orphan is a live job, frozen: its dependencies stay held so
-     * the jobs it waits on survive compaction until it heals */
+     * the jobs it waits on survive compaction until it heals
+     */
     for (e = orphan_jobs_list.head; e != NULL; e = e->next) {
         struct job_data *job = (struct job_data *) e;
 
@@ -520,7 +522,8 @@ void event_job_pend_resume(const struct job_data *job)
 }
 
 /* a running job suspended, event_time is job->susp_time: compaction
- * writes it again with the same time, see compact_write_job_susp() */
+ * writes it again with the same time, see compact_write_job_susp()
+ */
 void event_job_susp(const struct job_data *job)
 {
     struct log_job_susp e;
@@ -564,7 +567,8 @@ void event_job_resume(const struct job_data *job)
  * service_list, host_list or host_name_hash: they are never scheduled,
  * never counted, and an sbd can never register as a stale host.
  * Jobs that reference them become orphans, see replay_mark_orphans().
- * ----------------------------------------------------------------------- */
+ * -----------------------------------------------------------------------
+ */
 static struct ll_hash stale_queue_hash;
 static struct ll_hash stale_service_hash;
 static struct ll_hash stale_host_hash;
@@ -709,7 +713,8 @@ static void replay_mark_orphans(void)
 
 /* -----------------------------------------------------------------------
  * replay
- * ----------------------------------------------------------------------- */
+ * -----------------------------------------------------------------------
+ */
 static struct job_data *replay_alloc(const struct log_job_new *e)
 {
     struct job_data *job = calloc(1, sizeof(struct job_data));
@@ -750,7 +755,8 @@ static struct job_data *replay_alloc(const struct log_job_new *e)
     ll_strlcpy(job->res.tokenpool_str, e->tokenpool,
                sizeof(job->res.tokenpool_str));
     /* a pool missing from the config is kept by name, the job becomes
-     * an orphan, see job_is_orphan() */
+     * an orphan, see job_is_orphan()
+     */
     if (job_parse_tokens(job, e->tokenpool, 0) < 0)
         LL_ERRX("job=%ld invalid token spec=%s", e->job_id, e->tokenpool);
 
@@ -811,7 +817,8 @@ static int replay_service_job_new(struct job_data *job,
     inst->job_id = job->job_id;
     inst->uid = job->uid;
     /* no client is waiting on a replayed instance, calloc's 0 is a
-     * valid chan_id */
+     * valid chan_id
+     */
     inst->chan_id = -1;
     ll_strlcpy(inst->token, e->service_token, sizeof(inst->token));
 
@@ -925,7 +932,8 @@ static void replay_job_start(const struct event_rec *rec)
     job->state = JOB_RUNNING;
     job->dispatch_time = e.dispatch_time;
     /* every dispatch starts its ranks from nothing, as
-     * mbd_dispatch_job() does */
+     * mbd_dispatch_job() does
+     */
     job_ranks_reset(job);
     /* sched.c released the dependency at this dispatch */
     if (job->deps.count > 0)
@@ -970,8 +978,12 @@ static void replay_job_rank_fork(const struct event_rec *rec)
     if (r == NULL)
         return;
 
-    if (r->pid == 0)
-        job->ranks_forked++;
+    /* one fork per rank per run, JOB_START reset them */
+    if (r->pid != 0) {
+        LL_ERRX("job=%ld rank=%d forked twice, pid=%d then pid=%d",
+                job->job_id, e.rank, r->pid, e.job_pid);
+        return;
+    }
     r->pid = (pid_t) e.job_pid;
     r->fork_time = e.fork_time;
 
@@ -983,18 +995,21 @@ static void replay_job_rank_fork(const struct event_rec *rec)
     LL_DEBUG("JOB_RANK_FORK job=%ld rank=%d pid=%d port=%d", e.job_id,
              e.rank, e.job_pid, e.service_port);
 
-    /* the job runs once every host it runs on forked: rank 0, or every
-     * rank of a job on every host. Its pid is rank 0's, its fork time
-     * the last host's */
-    int need = 1;
-    if (job_every_host(job))
-        need = job->run_nhosts;
-    if (job->ranks_forked < need)
-        return;
+    /* a job on every host runs once every copy forked */
+    if (job_every_host(job)) {
+        if (job_ranks_forked(job) < job->run_nhosts)
+            return;
+    }
 
+    /*
+     * job->pid says the job runs: set once every copy forked. Its pid is
+     * rank 0's, its fork time the last copy's
+     */
     job->pid = job->ranks[0].pid;
     job->fork_time = 0;
-    for (int i = 0; i < need; i++) {
+    for (int i = 0; i < job->run_nhosts; i++) {
+        if (job->ranks[i].pid == 0)
+            continue;
         if (job->ranks[i].fork_time > job->fork_time)
             job->fork_time = job->ranks[i].fork_time;
     }
@@ -1020,8 +1035,12 @@ static void replay_job_rank_finish(const struct event_rec *rec)
     if (r == NULL)
         return;
 
-    if (r->end == RANK_END_NONE)
-        job->ranks_done++;
+    /* one finish per rank per run, JOB_START reset them */
+    if (r->end != RANK_END_NONE) {
+        LL_ERRX("job=%ld rank=%d done twice, end=%d then end=%d",
+                job->job_id, e.rank, r->end, e.end);
+        return;
+    }
     r->end = e.end;
     r->exit_status = e.exit_status;
     r->end_time = e.end_time;
@@ -1079,7 +1098,8 @@ static void replay_job_signal(const struct event_rec *rec)
     }
     job->signal_time = e.signal_time;
     /* snapshot of the flags at signal time, e.g. JOB_FLAG_RELOCATABLE
-     * cleared by bservices -d */
+     * cleared by bservices -d
+     */
     job->flags = e.job_flags;
     LL_DEBUG("JOB_SIGNAL job=%ld sig=%d uid=%u flags=0x%x", e.job_id,
              e.signal_num, e.uid, e.job_flags);
@@ -1248,7 +1268,8 @@ int events_init(void)
     LL_INFO("working dir initialized %s", dir);
 
     /* our own directory, also on a shared LL_STATE_DIR: a core
-     * dump lands here when kernel.core_pattern writes to the cwd */
+     * dump lands here when kernel.core_pattern writes to the cwd
+     */
     if (chdir(dir) < 0)
         LL_ERR("chdir(%s) failed", dir);
 
@@ -1618,7 +1639,8 @@ static void compact_write_job_start(FILE *fp, const struct job_data *job)
 }
 
 /* the ranks of a dispatched job as they are in memory: a fork for each
- * host with a pid, a finish for each host done, and the ending */
+ * host with a pid, a finish for each host done, and the ending
+ */
 static void compact_write_job_ranks(FILE *fp, const struct job_data *job)
 {
     for (int i = 0; i < job->run_nhosts; i++) {
@@ -1631,7 +1653,8 @@ static void compact_write_job_ranks(FILE *fp, const struct job_data *job)
     }
 
     /* the finishes in the order they came, replay takes the exit
-     * status of the job from the first host that failed */
+     * status of the job from the first host that failed
+     */
     time_t last = 0;
     int last_rank = -1;
     for (;;) {
@@ -1846,7 +1869,8 @@ static void manifest_rebuild(void)
         }
 
         /* still referenced by a pending job's dependency expression,
-         * purging it now would leave that job unable to ever resolve */
+         * purging it now would leave that job unable to ever resolve
+         */
         if (job->dep_refcnt > 0) {
             LL_DEBUG("job=%ld retained by compaction dep_refcnt=%d",
                      job->job_id, job->dep_refcnt);
@@ -1856,7 +1880,8 @@ static void manifest_rebuild(void)
         }
 
         /* array head: other elements may still be pending/running and
-         * need job_find(array_id) to resolve array_start/end/stride */
+         * need job_find(array_id) to resolve array_start/end/stride
+         */
         if (job->array_id == job->job_id && job->array_id != 0 &&
             job->array_element_cnt > 0) {
             LL_DEBUG("job=%ld retained by compaction array_element_cnt=%d",
@@ -1885,7 +1910,8 @@ static void manifest_rebuild(void)
         mbd_die(MBD_EXIT_EVENTS);
 
     /* new manifest file has a new inode -- update tracking so
-     * open_manifest() does not falsely detect integrity loss */
+     * open_manifest() does not falsely detect integrity loss
+     */
     struct stat st;
     if (fstat(fileno(fp), &st) < 0) {
         LL_ERR("fstat manifest after compact");

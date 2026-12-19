@@ -24,6 +24,15 @@ the job, host, and queue are met.
 
 Jobs are dispatched in FCFS order by default.
 
+Options come before *command*. The first word that is not an option is
+the command, everything after it is the command's own arguments, also
+words that start with **-**:
+
+    bsub --nhosts 2 --every-host python3 peers.py --fail 1
+
+The command and its arguments are joined with spaces into the job
+script: an argument with spaces needs its own quotes inside.
+
 A subset of the submission environment is passed to the job. Full
 environment inheritance is not guaranteed; variables specific to the
 desktop session or display server are not propagated.
