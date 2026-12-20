@@ -52,7 +52,8 @@ The following symbolic names are accepted:
     This is also the only signal accepted by an ORPHAN job.
 
 **term**
-:   SIGTERM. Requests graceful termination.
+:   SIGTERM. Requests graceful termination. If the job is still
+    running 60 seconds later, **sbd** sends SIGKILL.
 
 **stop**
 :   SIGSTOP. Suspends the job. The job enters USUSP state.

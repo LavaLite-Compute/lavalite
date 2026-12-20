@@ -74,6 +74,13 @@ sleep 600 &
 wait
 EOF
 
+# TERM ignored: sleep inherits it, only SIGKILL ends the copy
+cat > $HOME/eh/noterm.sh <<'EOF'
+#!/bin/sh
+trap '' TERM
+sleep 600
+EOF
+
 chmod 755 $HOME/eh/*.sh
 ```
 
@@ -430,6 +437,147 @@ ls stdout.* stderr.* out.* err.*
 No line of one copy is lost to another: every copy writes its own
 file.
 
+### TEST-358: mbd dies after deciding the job ends
+
+`mbd` writes `JOB_ENDING` to the log before it sends the TERMs: if it
+dies in between, the restarted `mbd` sends them when the `sbd`s
+register.
+
+#### Commands
+
+On the `mbd` host, as root:
+
+```sh
+gdb -p $(pidof mbd)
+(gdb) break rank_kill
+(gdb) continue
+```
+
+On `hostB` make `sbd` reject, as in TEST-349, then submit:
+
+```sh
+bsub --machines hostA,hostB --every-host sleep 600
+```
+
+When the breakpoint hits:
+
+```sh
+(gdb) bt
+(gdb) kill
+(gdb) quit
+```
+
+Restore `hostB` as in TEST-349, start `mbd`, then:
+
+```sh
+bjobs <jobid>
+bhist -l <jobid>
+# on hostA
+pgrep -a sleep
+```
+
+#### Expected Result
+
+- `bt` shows `rank_kill` called from `every_host_end`, or from
+  `every_host_reply` if the pid of rank 0 arrived after the reject:
+  either way `JOB_ENDING` is already in the log.
+- Before the restart, `sleep 600` still runs on `hostA`.
+- After the restart, the `sbd` log of `hostA`:
+  `job=<jobid> sig=15 at register`. No `sleep 600` left on `hostA`.
+- The `mbd` log: `all 2 hosts done, back to pending`. The reject
+  `hostB` resends, never acked before the crash, is
+  `rank=1 reject duplicate`.
+- `bhist -l` shows one `Ending`, not two.
+
+#### Pass Criteria
+
+A decision written to the log is carried out after a restart.
+
+### TEST-359: sbd dies before delivering the TERM
+
+#### Commands
+
+On `hostA`, as root:
+
+```sh
+gdb -p $(pidof sbd)
+(gdb) break sbd_job_signal
+(gdb) continue
+```
+
+On `hostB` make `sbd` reject, as in TEST-349, then submit:
+
+```sh
+bsub --machines hostA,hostB --every-host sleep 600
+```
+
+When the breakpoint hits on `hostA`:
+
+```sh
+(gdb) kill
+(gdb) quit
+pgrep -a sleep
+bjobs <jobid>
+```
+
+Restore `hostB`, start `sbd` on `hostA`, then:
+
+```sh
+pgrep -a sleep
+bjobs <jobid>
+```
+
+#### Expected Result
+
+- After the `kill`, `sleep 600` still runs on `hostA`, `bjobs` shows
+  `UNKNOWN`.
+- After the start, the `sbd` log of `hostA`:
+  `job=<jobid> sig=15 at register`. The breakpoint is not involved:
+  the TERM at register goes straight to `job_signal()`.
+- No `sleep 600` left on `hostA`, the job is `PEND`.
+
+#### Pass Criteria
+
+A TERM lost with its `sbd` is sent again when the `sbd` registers.
+
+### TEST-360: SIGKILL follows SIGTERM after 60 seconds
+
+#### Commands
+
+A copy that ignores TERM, `hostB` rejecting as in TEST-349:
+
+```sh
+bsub --machines hostA,hostB --every-host $HOME/eh/noterm.sh
+# on hostA, at once and after 70 seconds
+pgrep -a sleep
+bjobs <jobid>
+```
+
+Restore `hostB`. Then a plain `bkill` of a job on one host:
+
+```sh
+bsub --machines hostA $HOME/eh/noterm.sh
+bkill <jobid>
+bjobs <jobid>
+# after 70 seconds
+bjobs -a <jobid>
+bhist -l <jobid>
+```
+
+#### Expected Result
+
+- First job: `sleep 600` still on `hostA` right after the reject,
+  `bjobs` shows `ENDING`. Within 70 seconds the `sbd` log of `hostA`:
+  `grace expired, sending SIGKILL`, no `sleep 600` left, the job
+  `PEND`.
+- Second job: `RUN` right after `bkill`, `EXIT` within 70 seconds,
+  `bhist -l` shows `exit_status: 9`.
+
+#### Pass Criteria
+
+A TERM ends the job: the application gets 60 seconds to shut down,
+then `sbd` kills it.
+
 ---
 
 ## Completion Criteria
@@ -441,12 +589,16 @@ file.
 - Every copy writes its own stdout and stderr.
 - A down host is `UNKNOWN`, `bkill -s 9` ends the job.
 - Ranks survive `mbd` restart and compaction, `bhist -l` shows them.
+- The TERMs of an ending job survive an `mbd` or `sbd` crash, SIGKILL
+  follows SIGTERM after 60 seconds.
 
 ## Automation
 
 `simqa.sh` runs most of these on its sims: `t_every_host_done`,
 `t_every_host_stdio`, `t_every_host_fail`, `t_every_host_bkill`, `t_every_host_reject`,
 `t_every_host_mbd_restart`, `t_every_host_sbd_down`,
-`t_every_host_sbd_down_kill9`, `t_every_host_bkill_trap`,
-`t_machines_order`, see [simqa](simqa.md). `peers.py` and real
-cgroups are manual.
+`t_every_host_sbd_down_kill9`, `t_every_host_term_register`,
+`t_every_host_bkill_trap`,
+`t_machines_order`, see [simqa](simqa.md). `peers.py`, real
+cgroups, the crashes under `gdb` (TEST-358, TEST-359) and the 60
+second escalation (TEST-360) are manual.

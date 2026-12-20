@@ -26,6 +26,8 @@ bool_t xdr_wire_sbd_job(XDR *xdrs, struct wire_sbd_job *p)
         return false;
     if (!xdr_int32_t(xdrs, &p->pid))
         return false;
+    if (!xdr_int32_t(xdrs, &p->sig))
+        return false;
     return true;
 }
 

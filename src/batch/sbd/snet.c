@@ -333,6 +333,12 @@ void sbd_register_ack(XDR *xdrs)
             }
             LL_INFO("mbd got the pid job=%ld pid=%d pid_acked=%d", job->job_id,
                     job->pid, job->pid_acked);
+            /* a signal mbd sent may be lost, see build_sbd_run_list() */
+            if (wj->sig != 0) {
+                int cc = job_signal(job, wj->sig);
+                LL_INFO("job=%ld sig=%d at register: %s", job->job_id,
+                        wj->sig, strerror(cc));
+            }
             continue;
         }
 

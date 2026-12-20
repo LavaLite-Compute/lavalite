@@ -1171,10 +1171,16 @@ void sbd_job_finish_ack(XDR *xdrs)
  * those that left the process group, and those left after job.sh
  * exited. Else the process group, the old school way: no cgroup, or
  * the job could not be assigned to it and its cgroup is empty.
+ * SIGTERM is followed by SIGKILL after the grace if the job is still
+ * there, see job_terminate_check(). A SIGTERM again keeps the first
+ * deadline.
  * Returns 0 or an errno.
  */
 int job_signal(struct sbd_job *job, int sig)
 {
+    if (sig == SIGTERM && job->terminate_kill_time == 0)
+        job->terminate_kill_time = time(NULL) + 60;
+
     if (cgroup_job_populated(job) == 1) {
         if (cgroup_job_signal(job, sig) == 0)
             return 0;

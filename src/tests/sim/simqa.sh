@@ -1101,6 +1101,53 @@ t_every_host_sbd_down_kill9()
     pass $T
 }
 
+# rank 1 lost while the sbd of rank 0 is down: mbd cannot reach rank
+# 0, its SIGTERM goes with the run list when worker1 registers, the
+# job goes back to pending
+t_every_host_term_register()
+{
+    local T=every_host_term_register
+    mkdir -p $QA/every; chmod 777 $QA/every
+    cat > $QA/every_pid.sh <<END
+#!/bin/sh
+echo \$\$ > $QA/every/\$LL_JOBID.pid.\$LL_HOST_RANK
+exec sleep 9607
+END
+    chmod 755 $QA/every_pid.sh
+    local j=$(submit -m worker1,worker2 --every-host $QA/every_pid.sh)
+    wait_state $j RUN 20 || { fail $T "no RUN: $(jstate $j)"; return; }
+    local p0=$(cat $QA/every/$j.pid.0)
+    local p1=$(cat $QA/every/$j.pid.1)
+    local sd=$QA/state/sbd/worker2/state
+    sbd_stop worker1
+    sbd_stop worker2
+    sleep 2
+    # worker2 lost the job: no record, its copy gone
+    kill $p1
+    mv $sd $sd.save
+    mkdir $sd
+    sbd_start worker2
+    wait_log "job=$j rank=1 reported missing by sbd=worker2" 20
+    local missing=$?
+    mlog | grep -q "job=$j rank=0 host=worker1 disconnected, TERM at register"
+    local deferred=$?
+    kill -0 $p0
+    local alive0=$?
+    sbd_start worker1
+    wait_host worker1 ok 20
+    rm -rf $sd.save
+    [ $missing = 0 ] || { fail $T "no missing"; return; }
+    [ $deferred = 0 ] || { fail $T "no TERM deferred for worker1"; return; }
+    [ $alive0 = 0 ] || { fail $T "copy on worker1 gone before its sbd is back"; return; }
+    wait_log "job=$j sig=15 at register" 20 worker1 ||
+        { fail $T "no TERM at register on worker1"; return; }
+    wait_log "job=$j all 2 hosts done, back to pending" 20 ||
+        { fail $T "not back to pending"; return; }
+    kill -0 $p0 2>/dev/null && { fail $T "copy on worker1 alive"; return; }
+    as_user bkill -s 9 $j >/dev/null
+    pass $T
+}
+
 # a plain bkill on a job on every host whose ranks trap TERM: rank 0
 # ends after 1 second, rank 1 after 4. mbd does not kill rank 1 when
 # rank 0 exits: both handlers finish, no ending
@@ -1196,7 +1243,8 @@ for t in ${SIMQA_ONLY:-t_kill9_running t_kill9_disp t_kill9_all \
          t_terminate_setsid t_every_host_done t_every_host_stdio t_every_host_fail \
          t_every_host_bkill t_every_host_reject t_machines_order \
          t_every_host_mbd_restart t_every_host_sbd_down \
-         t_every_host_sbd_down_kill9 t_every_host_bkill_trap t_cpuset \
+         t_every_host_sbd_down_kill9 t_every_host_term_register \
+         t_every_host_bkill_trap t_cpuset \
          t_counters}; do
     settle
     echo "START: ${t#t_} $(date +%T)"

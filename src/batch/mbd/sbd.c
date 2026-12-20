@@ -65,6 +65,13 @@ static int build_sbd_run_list(struct mbd_host *n,
             if (job->ranks[rank].end != RANK_END_NONE)
                 continue;
             pid = job->ranks[rank].pid;
+            /*
+             * the job is ending: TERM again, the one rank_kill() sent
+             * may be lost. A rank with no pid yet gets it when its pid
+             * arrives, see every_host_reply()
+             */
+            if (job->ending != END_NONE && pid != 0)
+                reg_ack->jobs[i].sig = SIGTERM;
         }
         /* sbd syncs up on this list, restart the pid wait */
         if (pid == 0)

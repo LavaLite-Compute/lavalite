@@ -12,6 +12,25 @@
 #include "batch/lib/wire.h"
 #include "batch/mbd/mbd.h"
 
+static int job_all_sbd_up(const struct job_data *job)
+{
+    if (!job_every_host(job)) {
+        if (job->run_hosts[0]->sbd_chan < 0)
+            return 0;
+        return 1;
+    }
+
+    for (int i = 0; i < job->run_nhosts; i++) {
+        /* a finished rank is accounted for, its sbd may be down */
+        if (job->ranks[i].end != RANK_END_NONE)
+            continue;
+        if (job->run_hosts[i]->sbd_chan < 0)
+            return 0;
+    }
+
+    return 1;
+}
+
 static void job_data_to_wire(const struct job_data *job,
                              struct wire_job_info *w)
 {
@@ -34,7 +53,7 @@ static void job_data_to_wire(const struct job_data *job,
      * know whether the process is still running, suspended, or gone.
      */
     if ((w->state == JOB_RUNNING || w->state == JOB_SUSPENDED)
-        && !job_hosts_connected(job))
+        && !job_all_sbd_up(job))
         w->state = JOB_UNKNOWN;
     /*
      * ENDING is a reporting state too: a job on every host that mbd

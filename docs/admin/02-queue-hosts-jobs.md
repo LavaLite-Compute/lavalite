@@ -592,9 +592,11 @@ nothing:
   running. What a failed copy means is the application's business,
   as with MPI: it can stop the others itself, or carry on without
   that host. To stop the whole job, `bkill` it.
-- When a host rejects the job, `mbd` kills the copies already
-  started and the job goes back to `PEND`: the job never ran on
-  every host.
+- When a host rejects the job, `mbd` sends SIGTERM to the copies
+  already started, `sbd` sends SIGKILL 60 seconds later to a copy
+  still running, and the job goes back to `PEND`: the job never ran
+  on every host. A host whose `sbd` is down, or an `mbd` restart,
+  does not lose the SIGTERM: it is sent again when `sbd` registers.
 - `bkill` signals every copy.
 - Every copy writes its own output: `stdout.<jobid>.<rank>` and
   `stderr.<jobid>.<rank>` by default, or `-o out.%J.%R`. A path

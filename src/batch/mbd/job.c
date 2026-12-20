@@ -599,10 +599,7 @@ void reset_host_resources(struct job_data *job)
     }
 }
 
-/*
- * The copy of the job host n runs: its index in run_hosts[], -1 if
- * none. Without --every-host only the first host runs a copy.
- */
+/* Rank of host n in job->run_hosts[], -1 if no rank runs on n. */
 int job_sbd_rank(const struct job_data *job, const struct mbd_host *n)
 {
     if (job_every_host(job))
@@ -613,27 +610,6 @@ int job_sbd_rank(const struct job_data *job, const struct mbd_host *n)
     if (job->run_hosts[0] != n)
         return -1;
     return 0;
-}
-
-/* 1 if the sbd of every host running the job is connected. A host of
- * a job on every host that is done does not count.
- */
-int job_hosts_connected(const struct job_data *job)
-{
-    if (!job_every_host(job)) {
-        if (job->run_hosts[0]->sbd_chan < 0)
-            return 0;
-        return 1;
-    }
-
-    for (int i = 0; i < job->run_nhosts; i++) {
-        if (job->ranks[i].end != RANK_END_NONE)
-            continue;
-        if (job->run_hosts[i]->sbd_chan < 0)
-            return 0;
-    }
-
-    return 1;
 }
 
 static int dep_resolve_job(int64_t job_id, void *ctx)
@@ -1522,7 +1498,6 @@ void mbd_job_finish(struct mbd_host *n, XDR *xdrs)
         LL_INFO("job=%ld finish duplicate from=%s", f.job_id,
                 chan_addr_str(n->sbd_chan));
         duplicate = 1;
-
     }
 
     if (duplicate == 0) {

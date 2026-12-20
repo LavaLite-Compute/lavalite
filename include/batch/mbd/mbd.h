@@ -477,7 +477,6 @@ void job_end(struct job_data *, int, const struct wire_job_finish *);
 void job_requeue(struct job_data *);
 void host_taint(struct mbd_host *, int64_t);
 int job_sbd_rank(const struct job_data *, const struct mbd_host *);
-int job_hosts_connected(const struct job_data *);
 
 /* everyhost.c, bsub --every-host */
 int job_every_host(const struct job_data *);

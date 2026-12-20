@@ -140,16 +140,17 @@ static const char *end_str(enum job_end why)
     return "bad";
 }
 
-/* SIGKILL the job on one host. A disconnected host is not reached: it
- * keeps running there until its sbd comes back and finishes it, or
- * bkill -s 9
+/*
+ * SIGTERM the job on one host, sbd sends SIGKILL after its grace, see
+ * job_signal(). A disconnected host gets the SIGTERM when its sbd
+ * registers, see build_sbd_run_list()
  */
 static void rank_kill(struct job_data *job, int rank)
 {
     struct mbd_host *h = job->run_hosts[rank];
 
     if (h->sbd_chan < 0) {
-        LL_INFO("job=%ld rank=%d host=%s disconnected, cannot kill it",
+        LL_INFO("job=%ld rank=%d host=%s disconnected, TERM at register",
                 job->job_id, rank, h->net.name);
         return;
     }
@@ -157,7 +158,7 @@ static void rank_kill(struct job_data *job, int rank)
     struct wire_job_sig sig;
     memset(&sig, 0, sizeof(sig));
     sig.job_id = job->job_id;
-    sig.sig = SIGKILL;
+    sig.sig = SIGTERM;
     sig.uid = mbd_mgr.uid;
 
     struct protocol_header hdr;
@@ -171,7 +172,7 @@ static void rank_kill(struct job_data *job, int rank)
         return;
     }
 
-    LL_INFO("job=%ld rank=%d host=%s killed", job->job_id, rank,
+    LL_INFO("job=%ld rank=%d host=%s TERM sent", job->job_id, rank,
             h->net.name);
 }
 

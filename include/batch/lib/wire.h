@@ -21,6 +21,7 @@
 struct wire_sbd_job {
     int64_t job_id;
     int32_t pid;
+    int32_t sig; /* to send the job at register, 0 none */
 };
 
 struct wire_sbd_register {
